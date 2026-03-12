@@ -2,26 +2,72 @@ const WS_URL = `ws://${window.location.host}/ws/talk`;
 
 let websocket = null;
 let mediaRecorder = null;
-let audioContext = null;
 let isRecording = false;
 
 // DOM elements
-const startBtn = document.getElementById('startBtn');
-const stopBtn = document.getElementById('stopBtn');
+const toggleBtn = document.getElementById('toggleBtn');
+const clearBtn = document.getElementById('clearBtn');
 const statusDot = document.getElementById('statusDot');
 const statusText = document.getElementById('statusText');
-const partialTranscript = document.getElementById('partialTranscript');
-const finalTranscript = document.getElementById('finalTranscript');
+const transcriptContent = document.getElementById('transcriptContent');
 const audioPlayer = document.getElementById('audioPlayer');
 const audioStatus = document.getElementById('audioStatus');
+
+// Transcript state
+let currentPartialSpan = null;
 
 // Audio chunks for playback
 let audioChunks = [];
 
 function updateStatus(status, isConnected = false, isRec = false) {
     statusText.textContent = status;
-    statusDot.classList.toggle('connected', isConnected);
+    statusDot.classList.toggle('connected', isConnected && !isRec);
     statusDot.classList.toggle('recording', isRec);
+}
+
+function updateToggleButton() {
+    if (isRecording) {
+        toggleBtn.textContent = 'Stop Recording';
+        toggleBtn.classList.add('recording');
+    } else {
+        toggleBtn.textContent = 'Start Recording';
+        toggleBtn.classList.remove('recording');
+    }
+}
+
+function appendFinalTranscript(text) {
+    // Remove current partial if exists
+    if (currentPartialSpan) {
+        currentPartialSpan.remove();
+        currentPartialSpan = null;
+    }
+
+    // Add final transcript
+    const span = document.createElement('span');
+    span.className = 'final';
+    span.textContent = text + ' ';
+    transcriptContent.appendChild(span);
+
+    // Auto-scroll to bottom
+    transcriptContent.scrollTop = transcriptContent.scrollHeight;
+}
+
+function updatePartialTranscript(text) {
+    // Create or update partial span
+    if (!currentPartialSpan) {
+        currentPartialSpan = document.createElement('span');
+        currentPartialSpan.className = 'partial';
+        transcriptContent.appendChild(currentPartialSpan);
+    }
+    currentPartialSpan.textContent = text;
+
+    // Auto-scroll to bottom
+    transcriptContent.scrollTop = transcriptContent.scrollHeight;
+}
+
+function clearTranscripts() {
+    transcriptContent.innerHTML = '';
+    currentPartialSpan = null;
 }
 
 function connectWebSocket() {
@@ -29,13 +75,17 @@ function connectWebSocket() {
 
     websocket.onopen = () => {
         updateStatus('Connected', true);
-        startBtn.disabled = false;
+        toggleBtn.disabled = false;
     };
 
     websocket.onclose = () => {
         updateStatus('Disconnected', false);
-        startBtn.disabled = true;
-        stopRecording();
+        toggleBtn.disabled = true;
+        if (isRecording) {
+            stopRecording();
+        }
+        // Try to reconnect after 2 seconds
+        setTimeout(connectWebSocket, 2000);
     };
 
     websocket.onerror = (error) => {
@@ -62,11 +112,10 @@ function connectWebSocket() {
 function handleMessage(message) {
     switch (message.type) {
         case 'partial_transcript':
-            partialTranscript.textContent = message.text || '-';
+            updatePartialTranscript(message.text);
             break;
         case 'final_transcript':
-            finalTranscript.textContent = message.text || '-';
-            partialTranscript.textContent = '-';
+            appendFinalTranscript(message.text);
             break;
         case 'play_audio':
             audioStatus.textContent = `Playing: ${message.track}`;
@@ -98,8 +147,6 @@ async function startRecording() {
             }
         });
 
-        audioContext = new AudioContext({ sampleRate: 16000 });
-
         // Use MediaRecorder for simplicity
         mediaRecorder = new MediaRecorder(stream, {
             mimeType: 'audio/webm;codecs=opus'
@@ -115,16 +162,13 @@ async function startRecording() {
         mediaRecorder.start(100);
         isRecording = true;
 
-        // Reset state
+        // Reset audio state
         audioChunks = [];
-        partialTranscript.textContent = '-';
-        finalTranscript.textContent = '-';
         audioPlayer.style.display = 'none';
         audioStatus.textContent = 'Listening...';
 
         updateStatus('Recording', true, true);
-        startBtn.disabled = true;
-        stopBtn.disabled = false;
+        updateToggleButton();
 
         // Send start_session message
         websocket.send(JSON.stringify({
@@ -148,15 +192,28 @@ function stopRecording() {
         websocket.send(JSON.stringify({ type: 'end_session' }));
     }
 
+    // Clear any remaining partial transcript
+    if (currentPartialSpan) {
+        currentPartialSpan.remove();
+        currentPartialSpan = null;
+    }
+
     isRecording = false;
     updateStatus('Connected', true, false);
-    startBtn.disabled = false;
-    stopBtn.disabled = true;
+    updateToggleButton();
+}
+
+function toggleRecording() {
+    if (isRecording) {
+        stopRecording();
+    } else {
+        startRecording();
+    }
 }
 
 // Event listeners
-startBtn.addEventListener('click', startRecording);
-stopBtn.addEventListener('click', stopRecording);
+toggleBtn.addEventListener('click', toggleRecording);
+clearBtn.addEventListener('click', clearTranscripts);
 
 // Connect on page load
 connectWebSocket();

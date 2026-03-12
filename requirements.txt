@@ -4,3 +4,5 @@ websockets>=12.0
 pydantic>=2.6.0
 pydantic-settings>=2.2.0
 python-dotenv>=1.0.0
+deepgram-sdk>=3.0.0
+certifi>=2023.0.0

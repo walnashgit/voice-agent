@@ -64,13 +64,11 @@
         }
 
         .controls {
-            display: flex;
-            gap: 1rem;
-            margin-bottom: 2rem;
+            margin-bottom: 1.5rem;
         }
 
         button {
-            flex: 1;
+            width: 100%;
             padding: 1rem 2rem;
             font-size: 1rem;
             border: none;
@@ -84,21 +82,22 @@
             cursor: not-allowed;
         }
 
-        #startBtn {
+        #toggleBtn {
             background: #4ecca3;
             color: #1a1a2e;
+            font-weight: 600;
         }
 
-        #startBtn:hover:not(:disabled) {
+        #toggleBtn:hover:not(:disabled) {
             background: #3db892;
         }
 
-        #stopBtn {
+        #toggleBtn.recording {
             background: #ff6b6b;
             color: white;
         }
 
-        #stopBtn:hover:not(:disabled) {
+        #toggleBtn.recording:hover:not(:disabled) {
             background: #ee5a5a;
         }
 
@@ -113,16 +112,41 @@
             color: #4ecca3;
             margin-bottom: 0.5rem;
             font-size: 0.9rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .clear-btn {
+            background: transparent;
+            border: 1px solid #4ecca3;
+            color: #4ecca3;
+            padding: 0.25rem 0.5rem;
+            font-size: 0.75rem;
+            border-radius: 4px;
+            cursor: pointer;
+            width: auto;
+        }
+
+        .clear-btn:hover {
+            background: #4ecca3;
+            color: #1a1a2e;
         }
 
         .transcript-content {
-            min-height: 60px;
+            min-height: 150px;
+            max-height: 300px;
+            overflow-y: auto;
             color: #ccc;
             font-size: 1.1rem;
-            line-height: 1.5;
+            line-height: 1.6;
         }
 
-        .transcript-content.partial {
+        .transcript-content .final {
+            color: #eee;
+        }
+
+        .transcript-content .partial {
             color: #888;
             font-style: italic;
         }
@@ -154,18 +178,15 @@
         </div>
 
         <div class="controls">
-            <button id="startBtn">Start Recording</button>
-            <button id="stopBtn" disabled>Stop Recording</button>
+            <button id="toggleBtn" disabled>Start Recording</button>
         </div>
 
         <div class="transcript-box">
-            <h3>Partial Transcript</h3>
-            <div class="transcript-content partial" id="partialTranscript">-</div>
-        </div>
-
-        <div class="transcript-box">
-            <h3>Final Transcript</h3>
-            <div class="transcript-content" id="finalTranscript">-</div>
+            <h3>
+                Transcript
+                <button class="clear-btn" id="clearBtn">Clear</button>
+            </h3>
+            <div class="transcript-content" id="transcriptContent"></div>
         </div>
 
         <div class="audio-player">
