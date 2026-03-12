@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice Agent</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 2rem;
+        }
+
+        h1 {
+            margin-bottom: 2rem;
+            color: #4ecca3;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 600px;
+        }
+
+        .status {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-bottom: 1rem;
+            padding: 0.5rem 1rem;
+            background: #232342;
+            border-radius: 8px;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #ff6b6b;
+        }
+
+        .status-dot.connected {
+            background: #4ecca3;
+        }
+
+        .status-dot.recording {
+            background: #ff6b6b;
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .controls {
+            display: flex;
+            gap: 1rem;
+            margin-bottom: 2rem;
+        }
+
+        button {
+            flex: 1;
+            padding: 1rem 2rem;
+            font-size: 1rem;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        #startBtn {
+            background: #4ecca3;
+            color: #1a1a2e;
+        }
+
+        #startBtn:hover:not(:disabled) {
+            background: #3db892;
+        }
+
+        #stopBtn {
+            background: #ff6b6b;
+            color: white;
+        }
+
+        #stopBtn:hover:not(:disabled) {
+            background: #ee5a5a;
+        }
+
+        .transcript-box {
+            background: #232342;
+            border-radius: 8px;
+            padding: 1rem;
+            margin-bottom: 1rem;
+        }
+
+        .transcript-box h3 {
+            color: #4ecca3;
+            margin-bottom: 0.5rem;
+            font-size: 0.9rem;
+        }
+
+        .transcript-content {
+            min-height: 60px;
+            color: #ccc;
+            font-size: 1.1rem;
+            line-height: 1.5;
+        }
+
+        .transcript-content.partial {
+            color: #888;
+            font-style: italic;
+        }
+
+        .audio-player {
+            background: #232342;
+            border-radius: 8px;
+            padding: 1rem;
+        }
+
+        .audio-player h3 {
+            color: #4ecca3;
+            margin-bottom: 0.5rem;
+            font-size: 0.9rem;
+        }
+
+        #audioStatus {
+            color: #888;
+        }
+    </style>
+</head>
+<body>
+    <h1>Voice Agent</h1>
+
+    <div class="container">
+        <div class="status">
+            <div class="status-dot" id="statusDot"></div>
+            <span id="statusText">Disconnected</span>
+        </div>
+
+        <div class="controls">
+            <button id="startBtn">Start Recording</button>
+            <button id="stopBtn" disabled>Stop Recording</button>
+        </div>
+
+        <div class="transcript-box">
+            <h3>Partial Transcript</h3>
+            <div class="transcript-content partial" id="partialTranscript">-</div>
+        </div>
+
+        <div class="transcript-box">
+            <h3>Final Transcript</h3>
+            <div class="transcript-content" id="finalTranscript">-</div>
+        </div>
+
+        <div class="audio-player">
+            <h3>Audio Response</h3>
+            <div id="audioStatus">Waiting for response...</div>
+            <audio id="audioPlayer" controls style="width: 100%; margin-top: 0.5rem; display: none;"></audio>
+        </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

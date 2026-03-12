@@ -1,5 +1,59 @@
+from enum import Enum
+from typing import Optional
+
 from pydantic import BaseModel
 
 
 class HealthResponse(BaseModel):
     status: str = "ok"
+
+
+# WebSocket Message Types
+class ClientMessageType(str, Enum):
+    START_SESSION = "start_session"
+    END_SESSION = "end_session"
+
+
+class ServerMessageType(str, Enum):
+    PARTIAL_TRANSCRIPT = "partial_transcript"
+    FINAL_TRANSCRIPT = "final_transcript"
+    PLAY_AUDIO = "play_audio"
+
+
+# Client -> Server Messages
+class StartSessionMessage(BaseModel):
+    type: ClientMessageType = ClientMessageType.START_SESSION
+    session_id: Optional[str] = None
+
+
+class EndSessionMessage(BaseModel):
+    type: ClientMessageType = ClientMessageType.END_SESSION
+
+
+# Server -> Client Messages
+class PartialTranscriptMessage(BaseModel):
+    type: ServerMessageType = ServerMessageType.PARTIAL_TRANSCRIPT
+    text: str
+
+
+class FinalTranscriptMessage(BaseModel):
+    type: ServerMessageType = ServerMessageType.FINAL_TRANSCRIPT
+    text: str
+
+
+class PlayAudioMessage(BaseModel):
+    type: ServerMessageType = ServerMessageType.PLAY_AUDIO
+    track: str
+
+
+class CostBreakdown(BaseModel):
+    stt: float
+    llm: float
+    tts: float
+
+
+class MetricsResponse(BaseModel):
+    active_sessions: int
+    total_turns: int
+    avg_latency_ms: float
+    cost: CostBreakdown
