@@ -112,16 +112,10 @@ class OllamaLLMClient(BaseLLMClient):
 
         except httpx.HTTPStatusError as e:
             logger.error(f"Ollama HTTP error: {e}")
-            return LLMResponse(
-                text="I'm sorry, I couldn't connect to the local LLM.",
-                tool_call=None,
-            )
+            raise
         except Exception as e:
             logger.error(f"Ollama error: {e}")
-            return LLMResponse(
-                text=f"I'm sorry, I encountered an error: {str(e)}",
-                tool_call=None,
-            )
+            raise
 
     def _extract_tool_call(self, content: str) -> Optional[ToolCall]:
         """Extract tool call from response content."""

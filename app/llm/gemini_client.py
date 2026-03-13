@@ -99,10 +99,7 @@ class GeminiLLMClient(BaseLLMClient):
 
         except Exception as e:
             logger.error(f"Gemini error: {e}")
-            return LLMResponse(
-                text=f"I'm sorry, I encountered an error: {str(e)}",
-                tool_call=None,
-            )
+            raise
 
     async def close(self) -> None:
         """Clean up resources."""

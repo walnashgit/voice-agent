@@ -77,6 +77,21 @@ function appendFinalTranscript(text) {
     transcriptContent.scrollTop = transcriptContent.scrollHeight;
 }
 
+function appendErrorMessage(stage, message) {
+    const br = document.createElement('br');
+    transcriptContent.appendChild(br);
+
+    const span = document.createElement('span');
+    span.className = 'error-message';
+    span.textContent = `⚠️ [${stage.toUpperCase()}] ${message}`;
+    transcriptContent.appendChild(span);
+
+    const br2 = document.createElement('br');
+    transcriptContent.appendChild(br2);
+
+    transcriptContent.scrollTop = transcriptContent.scrollHeight;
+}
+
 function appendAssistantMessage(text) {
     // Add a line break before assistant response
     const br = document.createElement('br');
@@ -172,6 +187,9 @@ function handleMessage(message) {
             break;
         case 'audio_end':
             handleAudioEnd();
+            break;
+        case 'error':
+            appendErrorMessage(message.stage, message.message);
             break;
         default:
             console.log('Unknown message type:', message);

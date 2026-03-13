@@ -26,6 +26,7 @@ class DeepgramSTTClient(BaseSTTClient):
         self._transcript_queue: asyncio.Queue[TranscriptResult] = asyncio.Queue()
         self._is_running = False
         self._listen_task: Optional[asyncio.Task] = None
+        self._error: Optional[Exception] = None
 
     async def start_stream(self) -> None:
         """Initialize the Deepgram live transcription connection."""
@@ -63,6 +64,8 @@ class DeepgramSTTClient(BaseSTTClient):
         except Exception as e:
             if self._is_running:
                 logger.error(f"Listen task error: {e}")
+                self._error = e
+                self._is_running = False
 
     def _on_open(self, _) -> None:
         """Handle connection open event."""
@@ -73,7 +76,7 @@ class DeepgramSTTClient(BaseSTTClient):
         try:
             # Check message type
             msg_type = getattr(message, 'type', None)
-            logger.info(f"Received message type: {msg_type}")
+            # logger.info(f"Received message type: {msg_type}")
 
             if msg_type == 'Results':
                 # Process transcription result
@@ -106,6 +109,8 @@ class DeepgramSTTClient(BaseSTTClient):
     def _on_error(self, error) -> None:
         """Handle error events."""
         logger.error(f"Deepgram error: {error}")
+        self._error = Exception(str(error))
+        self._is_running = False
 
     def _on_close(self, _) -> None:
         """Handle connection close event."""
@@ -131,6 +136,8 @@ class DeepgramSTTClient(BaseSTTClient):
                 yield result
             except asyncio.TimeoutError:
                 continue
+        if self._error:
+            raise self._error
 
     async def close(self) -> None:
         """Close the Deepgram connection."""

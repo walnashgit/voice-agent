@@ -24,6 +24,7 @@ from app.schemas import (
     PlayAudioMessage,
     AudioStartMessage,
     AudioEndMessage,
+    ErrorMessage,
 )
 
 logger = get_logger("pipeline")
@@ -227,6 +228,10 @@ class VoicePipeline:
 
         except Exception as e:
             logger.error(f"[{sid}] Transcript listener error: {e}")
+            await self._send_json(ErrorMessage(
+                stage="stt",
+                message="Speech recognition failed. Please stop and restart the session.",
+            ))
 
     # -- Internal: turn processing (LLM → Tools → TTS) --
 
@@ -239,6 +244,10 @@ class VoicePipeline:
         self._session.add_message("user", utterance)
 
         if not self._llm_client:
+            await self._send_json(ErrorMessage(
+                stage="llm",
+                message="AI service is not configured. Please check server settings.",
+            ))
             return
 
         try:
@@ -278,9 +287,10 @@ class VoicePipeline:
         except Exception as e:
             logger.error(f"[{sid}] LLM error: {e}")
             self._trace = None
-            await self._send_json(
-                AssistantMessage(text="I'm sorry, I encountered an error processing your request.")
-            )
+            await self._send_json(ErrorMessage(
+                stage="llm",
+                message="Failed to get a response. Please try again.",
+            ))
 
     async def _stream_tts(self, text: str, trace: Optional[TurnTrace] = None) -> None:
         """Stream TTS audio to the client."""
@@ -318,6 +328,10 @@ class VoicePipeline:
             logger.info(f"[{sid}] TTS complete: {chunk_count} chunks sent")
         except Exception as e:
             logger.error(f"[{sid}] TTS error: {e}")
+            await self._send_json(ErrorMessage(
+                stage="tts",
+                message="Audio synthesis failed. Response text is shown above.",
+            ))
             await self._send_json(AudioEndMessage())
 
     async def _handle_play_audio(self, track: str) -> None:

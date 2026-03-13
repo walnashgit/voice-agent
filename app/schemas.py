@@ -21,6 +21,7 @@ class ServerMessageType(str, Enum):
     PLAY_AUDIO = "play_audio"
     AUDIO_START = "audio_start"
     AUDIO_END = "audio_end"
+    ERROR = "error"
 
 
 # Client -> Server Messages
@@ -62,6 +63,12 @@ class AudioStartMessage(BaseModel):
 
 class AudioEndMessage(BaseModel):
     type: ServerMessageType = ServerMessageType.AUDIO_END
+
+
+class ErrorMessage(BaseModel):
+    type: ServerMessageType = ServerMessageType.ERROR
+    stage: str  # "stt", "llm", "tts", "pipeline"
+    message: str
 
 
 class CostBreakdown(BaseModel):
