@@ -14,12 +14,16 @@ from app.schemas import (
     FinalTranscriptMessage,
     AssistantMessage,
     PlayAudioMessage,
+    AudioStartMessage,
+    AudioEndMessage,
 )
 from app.stt.base import BaseSTTClient
 from app.stt.stt_client import create_stt_client
 from app.llm.base import BaseLLMClient
 from app.llm.llm_client import create_llm_client
 from app.tools import ToolRouter, PlayAudioTool
+from app.tts.base import BaseTTSClient
+from app.tts.tts_client import create_tts_client
 
 logger = get_logger("websocket")
 
@@ -73,6 +77,16 @@ async def send_audio_chunk(websocket: WebSocket, audio_data: bytes) -> None:
     await websocket.send_bytes(audio_data)
 
 
+async def send_audio_start(websocket: WebSocket, format: str = "mp3", sample_rate: int = 44100) -> None:
+    message = AudioStartMessage(format=format, sample_rate=sample_rate)
+    await websocket.send_text(message.model_dump_json())
+
+
+async def send_audio_end(websocket: WebSocket) -> None:
+    message = AudioEndMessage()
+    await websocket.send_text(message.model_dump_json())
+
+
 def parse_client_message(text: str) -> dict[str, Any]:
     try:
         return json.loads(text)
@@ -123,6 +137,7 @@ async def handle_websocket(websocket: WebSocket) -> None:
 
     stt_client: Optional[BaseSTTClient] = None
     llm_client: Optional[BaseLLMClient] = None
+    tts_client: Optional[BaseTTSClient] = None
     tool_router: Optional[ToolRouter] = None
     transcript_task: Optional[asyncio.Task] = None
     turn_detector: Optional[TurnDetector] = None
@@ -135,7 +150,7 @@ async def handle_websocket(websocket: WebSocket) -> None:
 
     async def on_turn_complete(utterance: str) -> None:
         """Callback when a complete turn is detected."""
-        nonlocal llm_client, tool_router
+        nonlocal llm_client, tool_router, tts_client
 
         # Add user message to conversation history
         session.add_message("user", utterance)
@@ -156,11 +171,33 @@ async def handle_websocket(websocket: WebSocket) -> None:
                     result = await tool_router.execute(response.tool_call)
                     logger.info(f"[{session.session_id}] Tool result: {result.success} - {result.message}")
 
-                # Send assistant's text response
+                # Send assistant's text response and TTS audio
                 if response.text:
                     session.add_message("assistant", response.text)
                     await send_assistant_message(websocket, response.text)
                     logger.info(f"[{session.session_id}] Assistant: {response.text}")
+
+                    # Stream TTS audio to client
+                    if tts_client:
+                        try:
+                            logger.info(f"[{session.session_id}] Starting TTS for: {response.text[:50]}...")
+                            # Signal audio stream start with format info
+                            await send_audio_start(
+                                websocket,
+                                format=tts_client.audio_format,
+                                sample_rate=tts_client.sample_rate
+                            )
+                            chunk_count = 0
+                            async for audio_chunk in tts_client.stream(response.text):
+                                await send_audio_chunk(websocket, audio_chunk)
+                                chunk_count += 1
+                            # Signal audio stream end
+                            await send_audio_end(websocket)
+                            logger.info(f"[{session.session_id}] TTS complete: {chunk_count} chunks sent")
+                        except Exception as e:
+                            logger.error(f"[{session.session_id}] TTS error: {e}")
+                            # Send audio_end even on error to reset client state
+                            await send_audio_end(websocket)
 
             except Exception as e:
                 logger.error(f"[{session.session_id}] LLM error: {e}")
@@ -197,6 +234,14 @@ async def handle_websocket(websocket: WebSocket) -> None:
                         tool_router.register(PlayAudioTool(send_callback=_send_play_audio))
                         logger.info(f"[{session.session_id}] Tool router initialized with tools: {tool_router.available_tools}")
 
+                        # Initialize TTS client
+                        try:
+                            tts_client = create_tts_client()
+                            logger.info(f"[{session.session_id}] TTS client initialized")
+                        except Exception as e:
+                            logger.warning(f"[{session.session_id}] TTS not available: {e}")
+                            tts_client = None
+
                         turn_detector = TurnDetector(on_turn_complete=on_turn_complete)
 
                         # Start transcript listener task
@@ -208,7 +253,7 @@ async def handle_websocket(websocket: WebSocket) -> None:
                         )
 
                         session_started = True
-                        logger.info(f"[{session.session_id}] Session started with STT, LLM, and tools")
+                        logger.info(f"[{session.session_id}] Session started with STT, LLM, tools, and TTS")
                     except Exception as e:
                         logger.error(f"[{session.session_id}] Failed to start session: {e}")
                         await send_final_transcript(websocket, f"[Session Error: {e}]")
@@ -237,6 +282,11 @@ async def handle_websocket(websocket: WebSocket) -> None:
                     if llm_client:
                         await llm_client.close()
                         llm_client = None
+
+                    # Close TTS client
+                    if tts_client:
+                        await tts_client.close()
+                        tts_client = None
 
                     # Clear any remaining buffer
                     if turn_detector:
@@ -268,6 +318,8 @@ async def handle_websocket(websocket: WebSocket) -> None:
             await stt_client.close()
         if llm_client:
             await llm_client.close()
+        if tts_client:
+            await tts_client.close()
         if transcript_task and not transcript_task.done():
             transcript_task.cancel()
 

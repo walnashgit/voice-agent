@@ -30,9 +30,18 @@ class Settings(BaseSettings):
     ollama_model: str = "llama3.2"
 
     # TTS settings
-    tts_provider: str = "elevenlabs"
+    tts_provider: str = "elevenlabs"  # elevenlabs, google, deepgram
     tts_api_key: str = ""
     elevenlabs_api_key: str = ""  # Alternative env var name
+    elevenlabs_voice_id: str = "21m00Tcm4TlvDq8ikWAM"  # Rachel
+    elevenlabs_model: str = "eleven_turbo_v2_5"
+
+    # Google TTS settings
+    google_tts_voice: str = "en-US-Neural2-F"
+    google_tts_language: str = "en-US"
+
+    # Deepgram TTS settings
+    deepgram_tts_model: str = "aura-2-asteria-en"
 
     @property
     def effective_stt_api_key(self) -> str:

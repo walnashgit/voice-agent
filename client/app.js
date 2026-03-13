@@ -16,8 +16,37 @@ const audioStatus = document.getElementById('audioStatus');
 // Transcript state
 let currentPartialSpan = null;
 
-// Audio chunks for playback
-let audioChunks = [];
+// Audio streaming state
+let mediaSource = null;
+let sourceBuffer = null;
+let audioQueue = [];  // Queue for chunks waiting to be appended
+let isSourceBufferUpdating = false;
+let streamingStarted = false;
+let audioUnlocked = false;  // Track if audio has been unlocked by user gesture
+
+// Unlock audio on user interaction (required for autoplay)
+function unlockAudio() {
+    if (audioUnlocked) return;
+
+    // Create a short silent buffer and play it to unlock audio
+    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    const buffer = audioContext.createBuffer(1, 1, 22050);
+    const source = audioContext.createBufferSource();
+    source.buffer = buffer;
+    source.connect(audioContext.destination);
+    source.start(0);
+
+    // Also try to play the audio element with empty source
+    audioPlayer.muted = true;
+    audioPlayer.play().then(() => {
+        audioPlayer.pause();
+        audioPlayer.muted = false;
+        audioPlayer.currentTime = 0;
+    }).catch(() => {});
+
+    audioUnlocked = true;
+    console.log('Audio unlocked');
+}
 
 function updateStatus(status, isConnected = false, isRec = false) {
     statusText.textContent = status;
@@ -142,23 +171,189 @@ function handleMessage(message) {
         case 'play_audio':
             audioStatus.textContent = `Playing: ${message.track}`;
             break;
+        case 'audio_start':
+            handleAudioStart(message);
+            break;
+        case 'audio_end':
+            handleAudioEnd();
+            break;
         default:
             console.log('Unknown message type:', message);
     }
 }
 
-function handleAudioChunk(blob) {
-    audioChunks.push(blob);
-    audioStatus.textContent = `Receiving audio... (${audioChunks.length} chunks)`;
+function handleAudioStart(message) {
+    console.log('Audio stream starting:', message);
 
-    // Create playable audio from chunks
-    const audioBlob = new Blob(audioChunks, { type: 'audio/wav' });
-    const audioUrl = URL.createObjectURL(audioBlob);
-    audioPlayer.src = audioUrl;
-    audioPlayer.style.display = 'block';
+    // Reset state
+    audioQueue = [];
+    isSourceBufferUpdating = false;
+    streamingStarted = false;
+
+    // Stop any current playback
+    audioPlayer.pause();
+    audioPlayer.currentTime = 0;
+
+    // Check if MediaSource is supported and can handle MP3
+    const mseSupported = window.MediaSource && MediaSource.isTypeSupported('audio/mpeg');
+    console.log('MediaSource MP3 support:', mseSupported);
+
+    if (!mseSupported) {
+        console.warn('MediaSource does not support audio/mpeg, will use fallback');
+        mediaSource = null;
+        sourceBuffer = null;
+        audioStatus.textContent = 'Receiving audio...';
+        return;
+    }
+
+    // Create new MediaSource
+    mediaSource = new MediaSource();
+    audioPlayer.src = URL.createObjectURL(mediaSource);
+
+    mediaSource.addEventListener('sourceopen', () => {
+        console.log('MediaSource opened');
+        try {
+            // Use audio/mpeg for MP3 streaming
+            sourceBuffer = mediaSource.addSourceBuffer('audio/mpeg');
+            sourceBuffer.mode = 'sequence';
+
+            sourceBuffer.addEventListener('updateend', () => {
+                isSourceBufferUpdating = false;
+                processAudioQueue();
+            });
+
+            sourceBuffer.addEventListener('error', (e) => {
+                console.error('SourceBuffer error:', e);
+            });
+
+            // Process any queued chunks
+            processAudioQueue();
+        } catch (e) {
+            console.error('Failed to create SourceBuffer:', e);
+            mediaSource = null;
+            sourceBuffer = null;
+        }
+    });
+
+    mediaSource.addEventListener('sourceended', () => {
+        console.log('MediaSource ended');
+    });
+
+    mediaSource.addEventListener('error', (e) => {
+        console.error('MediaSource error:', e);
+        mediaSource = null;
+        sourceBuffer = null;
+    });
+
+    audioStatus.textContent = 'Streaming audio...';
+}
+
+async function handleAudioChunk(blob) {
+    // Convert blob to ArrayBuffer and queue it
+    const arrayBuffer = await blob.arrayBuffer();
+    audioQueue.push(new Uint8Array(arrayBuffer));
+
+    audioStatus.textContent = `Streaming audio... (${audioQueue.length} chunks queued)`;
+
+    // Try to process the queue
+    processAudioQueue();
+}
+
+function processAudioQueue() {
+    // Can't process if no sourceBuffer yet or if it's updating
+    if (!sourceBuffer || !mediaSource || isSourceBufferUpdating || mediaSource.readyState !== 'open') {
+        return;
+    }
+
+    // Process all queued chunks
+    if (audioQueue.length > 0) {
+        isSourceBufferUpdating = true;
+        const chunk = audioQueue.shift();
+
+        try {
+            sourceBuffer.appendBuffer(chunk);
+
+            // Start playback once we have some data
+            if (!streamingStarted && audioPlayer.paused) {
+                streamingStarted = true;
+                audioPlayer.play().then(() => {
+                    audioStatus.textContent = 'Playing...';
+                }).catch(e => {
+                    console.warn('Playback failed:', e);
+                    audioStatus.textContent = 'Playback error';
+                });
+            }
+        } catch (e) {
+            console.error('Error appending buffer:', e);
+            isSourceBufferUpdating = false;
+        }
+    }
+}
+
+async function handleAudioEnd() {
+    console.log('Audio stream ended, chunks:', audioQueue.length);
+
+    // If MediaSource is not available, use fallback (accumulate and play)
+    if (!mediaSource || !sourceBuffer) {
+        console.log('Using fallback playback');
+
+        if (audioQueue.length === 0) {
+            audioStatus.textContent = 'No audio received';
+            return;
+        }
+
+        // Combine all chunks into a single blob
+        const audioBlob = new Blob(audioQueue, { type: 'audio/mpeg' });
+        audioQueue = [];
+
+        const audioUrl = URL.createObjectURL(audioBlob);
+        audioPlayer.src = audioUrl;
+
+        try {
+            await audioPlayer.play();
+            audioStatus.textContent = 'Playing...';
+        } catch (e) {
+            console.error('Fallback playback failed:', e);
+            audioStatus.textContent = 'Playback error';
+        }
+
+        audioPlayer.onended = () => {
+            audioStatus.textContent = 'Playback complete';
+            URL.revokeObjectURL(audioUrl);
+        };
+        return;
+    }
+
+    // Wait for any remaining chunks to be processed, then end the stream
+    const endStream = () => {
+        if (audioQueue.length > 0 || isSourceBufferUpdating) {
+            // Still processing, wait a bit
+            setTimeout(endStream, 50);
+            return;
+        }
+
+        if (mediaSource && mediaSource.readyState === 'open') {
+            try {
+                mediaSource.endOfStream();
+                audioStatus.textContent = 'Playing...';
+            } catch (e) {
+                console.error('Error ending stream:', e);
+            }
+        }
+    };
+
+    endStream();
+
+    // Update status when playback ends
+    audioPlayer.onended = () => {
+        audioStatus.textContent = 'Playback complete';
+    };
 }
 
 async function startRecording() {
+    // Unlock audio during user gesture (required for autoplay)
+    unlockAudio();
+
     try {
         const stream = await navigator.mediaDevices.getUserMedia({
             audio: {
@@ -185,8 +380,15 @@ async function startRecording() {
         isRecording = true;
 
         // Reset audio state
-        audioChunks = [];
-        audioPlayer.style.display = 'none';
+        audioQueue = [];
+        streamingStarted = false;
+
+        // Stop any current playback
+        audioPlayer.pause();
+        if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
+            URL.revokeObjectURL(audioPlayer.src);
+        }
+        audioPlayer.src = '';
         audioStatus.textContent = 'Listening...';
 
         updateStatus('Recording', true, true);

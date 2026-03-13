@@ -19,6 +19,8 @@ class ServerMessageType(str, Enum):
     FINAL_TRANSCRIPT = "final_transcript"
     ASSISTANT_MESSAGE = "assistant_message"
     PLAY_AUDIO = "play_audio"
+    AUDIO_START = "audio_start"
+    AUDIO_END = "audio_end"
 
 
 # Client -> Server Messages
@@ -50,6 +52,16 @@ class AssistantMessage(BaseModel):
 class PlayAudioMessage(BaseModel):
     type: ServerMessageType = ServerMessageType.PLAY_AUDIO
     track: str
+
+
+class AudioStartMessage(BaseModel):
+    type: ServerMessageType = ServerMessageType.AUDIO_START
+    format: str = "mp3"  # mp3, pcm, etc.
+    sample_rate: int = 44100
+
+
+class AudioEndMessage(BaseModel):
+    type: ServerMessageType = ServerMessageType.AUDIO_END
 
 
 class CostBreakdown(BaseModel):
