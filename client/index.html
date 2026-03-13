@@ -65,10 +65,11 @@
 
         .controls {
             margin-bottom: 1.5rem;
+            display: flex;
+            justify-content: center;
         }
 
         button {
-            width: 100%;
             padding: 1rem 2rem;
             font-size: 1rem;
             border: none;
@@ -82,22 +83,30 @@
             cursor: not-allowed;
         }
 
-        #toggleBtn {
+        .mic-btn {
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
             background: #4ecca3;
             color: #1a1a2e;
-            font-weight: 600;
+            font-size: 1.5rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            border: 3px solid transparent;
         }
 
-        #toggleBtn:hover:not(:disabled) {
+        .mic-btn:hover:not(:disabled) {
             background: #3db892;
         }
 
-        #toggleBtn.recording {
+        .mic-btn.muted {
             background: #ff6b6b;
             color: white;
         }
 
-        #toggleBtn.recording:hover:not(:disabled) {
+        .mic-btn.muted:hover:not(:disabled) {
             background: #ee5a5a;
         }
 
@@ -198,7 +207,7 @@
         </div>
 
         <div class="controls">
-            <button id="toggleBtn" disabled>Start Recording</button>
+            <button class="mic-btn" id="muteBtn" disabled title="Mute/Unmute microphone">🎙️</button>
         </div>
 
         <div class="transcript-box">
