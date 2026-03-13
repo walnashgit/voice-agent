@@ -1,5 +1,6 @@
+import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import AsyncIterator, Optional
 
 
@@ -9,6 +10,7 @@ class TranscriptResult:
     is_final: bool
     confidence: Optional[float] = None
     speech_final: bool = False  # End of speech detected
+    received_ts: float = field(default_factory=time.monotonic)  # When the STT provider emitted this result
 
 
 class BaseSTTClient(ABC):

@@ -660,5 +660,3 @@ Docker deployment
 ```
 
 ---
-
-If you want, I can also create a **second markdown file specifically optimized for Codex/Claude Code agents** that contains **step-by-step prompts you can paste one by one**, which makes coding agents behave *much more reliably*.

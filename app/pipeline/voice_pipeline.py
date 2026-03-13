@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Optional, Callable, Awaitable
@@ -79,6 +80,8 @@ class VoicePipeline:
 
         # Per-turn latency trace (reset each turn)
         self._trace: Optional[TurnTrace] = None
+        # Timestamp of first audio chunk sent to STT in current turn
+        self._audio_start_ts: Optional[float] = None
 
     @property
     def running(self) -> bool:
@@ -99,11 +102,43 @@ class VoicePipeline:
         turn_id = f"{self._session.session_id}:{self._session.turn_count + 1}:{uuid.uuid4().hex[:8]}"
         return TurnTrace(turn_id=turn_id)
 
+    def _log_stage(self, trace: TurnTrace, stage: str, metrics: dict) -> None:
+        """Log metrics for a completed pipeline stage without blocking the event loop.
+
+        Timestamps are already captured before this is called, so the measured
+        latency values are accurate. Only the JSON serialization + I/O is deferred.
+        """
+        # Capture values for the closure (avoid referencing mutable state later)
+        sid = self._session.session_id
+        turn_id = trace.turn_id
+        snapshot = {k: v for k, v in metrics.items() if v is not None}
+        if not snapshot:
+            return
+
+        def _do_log() -> None:
+            logger.info(
+                f"[{sid}] [{turn_id}] {stage} metrics: {json.dumps(snapshot)}"
+            )
+
+        asyncio.get_event_loop().run_in_executor(None, _do_log)
+
     def _emit_trace(self, trace: TurnTrace) -> None:
-        """Log the completed trace as structured JSON and record in metrics."""
+        """Log the full trace and record in metrics without blocking the pipeline.
+
+        metrics_collector.turn_completed() is thread-safe (uses a Lock),
+        so it's safe to call from the executor thread.
+        """
+        sid = self._session.session_id
+        turn_id = trace.turn_id
         log_dict = trace.to_log_dict()
-        logger.info(f"[{self._session.session_id}] Turn trace: {json.dumps(log_dict)}")
-        metrics_collector.turn_completed(trace)
+
+        def _do_emit() -> None:
+            logger.info(
+                f"[{sid}] [{turn_id}] Turn complete: {json.dumps(log_dict)}"
+            )
+            metrics_collector.turn_completed(trace)
+
+        asyncio.get_event_loop().run_in_executor(None, _do_emit)
 
     # -- Lifecycle --
 
@@ -183,15 +218,23 @@ class VoicePipeline:
     async def send_audio(self, audio_chunk: bytes) -> None:
         """Forward an audio chunk to the STT client."""
         if self._running and self._stt_client:
-            # Mark STT stream start on first audio of a new turn
-            if self._trace is not None:
-                self._trace.mark_stt_stream_start()
+            # Mark when we first start sending audio to STT for this turn.
+            # Audio streams continuously, but if no trace exists yet we note
+            # the time so we can retroactively set user_speech_start when the
+            # first transcript arrives.
+            if self._audio_start_ts is None:
+                self._audio_start_ts = time.monotonic()
             await self._stt_client.send_audio(audio_chunk)
 
     # -- Internal: transcript listener --
 
     async def _transcript_listener(self) -> None:
-        """Background task: listens for STT transcripts and feeds the turn detector."""
+        """Background task: listens for STT transcripts and feeds the turn detector.
+
+        Timestamps come from result.received_ts (captured in the STT callback
+        thread when the event fires) so latency metrics reflect real event
+        timing, not when the async loop dequeues them.
+        """
         sid = self._session.session_id
         try:
             async for result in self._stt_client.receive_transcripts():
@@ -202,13 +245,14 @@ class VoicePipeline:
                 if result.text.strip():
                     if self._trace is None:
                         self._trace = self._new_trace()
-                        # First speech detected — mark user speech start
-                        self._trace.mark_user_speech_start()
-                        # Since audio is already streaming, stt_stream_start ≈ speech start
-                        self._trace.mark_stt_stream_start()
+                        # user_speech_start ≈ when audio first arrived at STT
+                        # (captured before any transcript was produced)
+                        self._trace.mark_user_speech_start(self._audio_start_ts)
+                        # stt_stream_start = same as audio start
+                        self._trace.mark_stt_stream_start(self._audio_start_ts)
 
-                    # First transcript token from STT
-                    self._trace.mark_stt_first_token()
+                    # First partial/final transcript token — use STT callback timestamp
+                    self._trace.mark_stt_first_token(result.received_ts)
 
                 if result.is_final:
                     self._turn_detector.add_final_transcript(result.text)
@@ -218,12 +262,15 @@ class VoicePipeline:
                     await self._send_json(PartialTranscriptMessage(text=result.text))
 
                 if result.speech_final:
-                    # VAD detected end of speech
+                    # VAD detected end of speech — use STT callback timestamp
                     if self._trace:
-                        self._trace.mark_user_speech_end()
-                        self._trace.mark_stt_final()
+                        self._trace.mark_user_speech_end(result.received_ts)
+                        self._trace.mark_stt_final(result.received_ts)
+                        self._log_stage(self._trace, "STT", self._trace.stt_metrics())
                     logger.info(f"[{sid}] Turn complete (speech_final)")
                     self._session.increment_turn()
+                    # Reset audio start for next turn
+                    self._audio_start_ts = None
                     await self._turn_detector.end_turn()
 
         except Exception as e:
@@ -265,6 +312,7 @@ class VoicePipeline:
             if trace:
                 trace.mark_llm_first_token()
                 trace.mark_llm_last_token()
+                self._log_stage(trace, "LLM", trace.llm_metrics())
 
             # Execute tool call if present
             if response.tool_call and self._tool_router:
@@ -323,6 +371,7 @@ class VoicePipeline:
             # Mark last audio chunk
             if trace and chunk_count > 0:
                 trace.mark_tts_last_audio()
+                self._log_stage(trace, "TTS", trace.tts_metrics())
 
             await self._send_json(AudioEndMessage())
             logger.info(f"[{sid}] TTS complete: {chunk_count} chunks sent")

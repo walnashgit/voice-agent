@@ -40,49 +40,52 @@ class TurnTrace:
     # PLAYBACK
     bot_audio_play_ts: Optional[float] = None
 
-    # -- Recording helpers (each is a no-op if already set, to capture first occurrence) --
+    # -- Recording helpers --
+    # Each accepts an optional explicit timestamp (e.g. captured at the source)
+    # and falls back to _now() if not provided.
+    # "first occurrence" helpers are no-ops if already set.
 
-    def mark_user_speech_start(self) -> None:
+    def mark_user_speech_start(self, ts: Optional[float] = None) -> None:
         if self.user_speech_start_ts is None:
-            self.user_speech_start_ts = _now()
+            self.user_speech_start_ts = ts or _now()
 
-    def mark_user_speech_end(self) -> None:
-        self.user_speech_end_ts = _now()
+    def mark_user_speech_end(self, ts: Optional[float] = None) -> None:
+        self.user_speech_end_ts = ts or _now()
 
-    def mark_stt_stream_start(self) -> None:
+    def mark_stt_stream_start(self, ts: Optional[float] = None) -> None:
         if self.stt_stream_start_ts is None:
-            self.stt_stream_start_ts = _now()
+            self.stt_stream_start_ts = ts or _now()
 
-    def mark_stt_first_token(self) -> None:
+    def mark_stt_first_token(self, ts: Optional[float] = None) -> None:
         if self.stt_first_token_ts is None:
-            self.stt_first_token_ts = _now()
+            self.stt_first_token_ts = ts or _now()
 
-    def mark_stt_final(self) -> None:
-        self.stt_final_ts = _now()
+    def mark_stt_final(self, ts: Optional[float] = None) -> None:
+        self.stt_final_ts = ts or _now()
 
-    def mark_llm_request(self) -> None:
-        self.llm_request_ts = _now()
+    def mark_llm_request(self, ts: Optional[float] = None) -> None:
+        self.llm_request_ts = ts or _now()
 
-    def mark_llm_first_token(self) -> None:
+    def mark_llm_first_token(self, ts: Optional[float] = None) -> None:
         if self.llm_first_token_ts is None:
-            self.llm_first_token_ts = _now()
+            self.llm_first_token_ts = ts or _now()
 
-    def mark_llm_last_token(self) -> None:
-        self.llm_last_token_ts = _now()
+    def mark_llm_last_token(self, ts: Optional[float] = None) -> None:
+        self.llm_last_token_ts = ts or _now()
 
-    def mark_tts_request(self) -> None:
-        self.tts_request_ts = _now()
+    def mark_tts_request(self, ts: Optional[float] = None) -> None:
+        self.tts_request_ts = ts or _now()
 
-    def mark_tts_first_audio(self) -> None:
+    def mark_tts_first_audio(self, ts: Optional[float] = None) -> None:
         if self.tts_first_audio_ts is None:
-            self.tts_first_audio_ts = _now()
+            self.tts_first_audio_ts = ts or _now()
 
-    def mark_tts_last_audio(self) -> None:
-        self.tts_last_audio_ts = _now()
+    def mark_tts_last_audio(self, ts: Optional[float] = None) -> None:
+        self.tts_last_audio_ts = ts or _now()
 
-    def mark_bot_audio_play(self) -> None:
+    def mark_bot_audio_play(self, ts: Optional[float] = None) -> None:
         if self.bot_audio_play_ts is None:
-            self.bot_audio_play_ts = _now()
+            self.bot_audio_play_ts = ts or _now()
 
     # -- Computed latency metrics (all in milliseconds, None if data missing) --
 
@@ -149,6 +152,36 @@ class TurnTrace:
     @property
     def response_latency(self) -> Optional[float]:
         return self._delta_ms(self.bot_audio_play_ts, self.user_speech_end_ts)
+
+    # -- Per-stage metric snapshots --
+
+    def stt_metrics(self) -> dict[str, Optional[float]]:
+        """Metrics available after STT completes."""
+        return {
+            "speech_capture_delay": self.speech_capture_delay,
+            "endpointing_latency": self.endpointing_latency,
+            "stt_ttfb": self.stt_ttfb,
+            "stt_final_latency": self.stt_final_latency,
+        }
+
+    def llm_metrics(self) -> dict[str, Optional[float]]:
+        """Metrics available after LLM completes."""
+        return {
+            "orchestrator_delay": self.orchestrator_delay,
+            "llm_ttft": self.llm_ttft,
+            "llm_generation_time": self.llm_generation_time,
+            "llm_total_latency": self.llm_total_latency,
+        }
+
+    def tts_metrics(self) -> dict[str, Optional[float]]:
+        """Metrics available after TTS completes."""
+        return {
+            "tts_ttfa": self.tts_ttfa,
+            "tts_synthesis_time": self.tts_synthesis_time,
+            "tts_total_latency": self.tts_total_latency,
+            "audio_playback_delay": self.audio_playback_delay,
+            "response_latency": self.response_latency,
+        }
 
     # -- Serialization --
 
