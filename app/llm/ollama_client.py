@@ -14,9 +14,13 @@ Keep your responses concise and natural for spoken conversation.
 When users ask to play audio, music, or sounds, you MUST respond with a JSON tool call in this exact format:
 {"tool": "play_audio", "args": {"track": "track_name"}}
 
+If the user does not specify a track or genre, use "jazz" as the default.
+
 For example:
 - User: "Play some relaxing music" -> {"tool": "play_audio", "args": {"track": "relaxing_music"}}
 - User: "Play jazz" -> {"tool": "play_audio", "args": {"track": "jazz"}}
+- User: "Play some music" -> {"tool": "play_audio", "args": {"track": "jazz"}}
+- User: "Play something" -> {"tool": "play_audio", "args": {"track": "jazz"}}
 
 If not playing audio, respond naturally without JSON."""
 

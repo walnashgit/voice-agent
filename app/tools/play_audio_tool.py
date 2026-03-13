@@ -25,7 +25,7 @@ class PlayAudioTool(BaseTool):
     def description(self) -> str:
         return "Play an audio track for the user"
 
-    async def execute(self, track: str = "unknown", **kwargs) -> ToolResult:
+    async def execute(self, track: str = "jazz", **kwargs) -> ToolResult:
         """Execute the play audio tool.
 
         Args:

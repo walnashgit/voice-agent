@@ -1,8 +1,8 @@
 import json
 from typing import Optional
 
-import google.generativeai as genai
-from google.generativeai.types import FunctionDeclaration, Tool
+from google import genai
+from google.genai import types
 
 from app.llm.base import BaseLLMClient, LLMResponse, ToolCall, PLAY_AUDIO_TOOL
 from app.logging import get_logger
@@ -21,22 +21,16 @@ class GeminiLLMClient(BaseLLMClient):
         self.api_key = api_key
         self.model_name = model
 
-        # Configure the API
-        genai.configure(api_key=api_key)
+        # Create the client
+        self.client = genai.Client(api_key=api_key)
 
         # Define tools for Gemini
-        play_audio_func = FunctionDeclaration(
+        play_audio_func = types.FunctionDeclaration(
             name=PLAY_AUDIO_TOOL["name"],
             description=PLAY_AUDIO_TOOL["description"],
-            parameters=PLAY_AUDIO_TOOL["parameters"]
+            parameters=PLAY_AUDIO_TOOL["parameters"],
         )
-        self.tools = Tool(function_declarations=[play_audio_func])
-
-        # Create the model
-        self.model = genai.GenerativeModel(
-            model_name=model,
-            tools=[self.tools],
-        )
+        self.tools = [types.Tool(function_declarations=[play_audio_func])]
 
         logger.info(f"Gemini client initialized with model: {model}")
 
@@ -55,44 +49,44 @@ class GeminiLLMClient(BaseLLMClient):
             if conversation_history:
                 for msg in conversation_history:
                     role = "user" if msg["role"] == "user" else "model"
-                    contents.append({"role": role, "parts": [msg["content"]]})
+                    contents.append(types.Content(role=role, parts=[types.Part(text=msg["content"])]))
 
             # Add current user message
-            contents.append({"role": "user", "parts": [user_message]})
-
-            # Create chat with system instruction
-            chat = self.model.start_chat(history=contents[:-1] if len(contents) > 1 else [])
+            contents.append(types.Content(role="user", parts=[types.Part(text=user_message)]))
 
             # Generate response
-            response = await chat.send_message_async(
-                user_message,
-                generation_config={
-                    "temperature": 0.7,
-                    "max_output_tokens": 256,
-                }
+            response = await self.client.aio.models.generate_content(
+                model=self.model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_prompt or DEFAULT_SYSTEM_PROMPT,
+                    tools=self.tools,
+                    temperature=0.7,
+                    max_output_tokens=256,
+                ),
             )
 
             # Parse response
             text = ""
             tool_call = None
 
-            for part in response.parts:
-                if hasattr(part, 'text') and part.text:
+            for part in response.candidates[0].content.parts:
+                if hasattr(part, "text") and part.text:
                     text = part.text
-                elif hasattr(part, 'function_call') and part.function_call:
+                elif hasattr(part, "function_call") and part.function_call:
                     fc = part.function_call
                     tool_call = ToolCall(
                         name=fc.name,
-                        args=dict(fc.args) if fc.args else {}
+                        args=dict(fc.args) if fc.args else {},
                     )
                     logger.info(f"Tool call detected: {fc.name} with args {fc.args}")
 
             # Get token counts if available
             input_tokens = 0
             output_tokens = 0
-            if hasattr(response, 'usage_metadata'):
-                input_tokens = getattr(response.usage_metadata, 'prompt_token_count', 0)
-                output_tokens = getattr(response.usage_metadata, 'candidates_token_count', 0)
+            if hasattr(response, "usage_metadata"):
+                input_tokens = getattr(response.usage_metadata, "prompt_token_count", 0)
+                output_tokens = getattr(response.usage_metadata, "candidates_token_count", 0)
 
             logger.info(f"Gemini response: text='{text[:50]}...' tool={tool_call}")
 
@@ -112,5 +106,4 @@ class GeminiLLMClient(BaseLLMClient):
 
     async def close(self) -> None:
         """Clean up resources."""
-        # Gemini SDK doesn't require explicit cleanup
         logger.info("Gemini client closed")

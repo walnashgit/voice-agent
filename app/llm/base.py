@@ -22,13 +22,13 @@ class LLMResponse:
 # Tool definitions for the LLM
 PLAY_AUDIO_TOOL = {
     "name": "play_audio",
-    "description": "Play an audio track for the user. Use this when the user asks to play music, sounds, or any audio content.",
+    "description": "Play an audio track for the user. Use this when the user asks to play music, sounds, or any audio content. If the user does not specify a track or genre, use 'jazz' as the default.",
     "parameters": {
         "type": "object",
         "properties": {
             "track": {
                 "type": "string",
-                "description": "The name or identifier of the audio track to play (e.g., 'relaxing_piano', 'nature_sounds', 'jazz')"
+                "description": "The name or identifier of the audio track to play (e.g., 'relaxing_piano', 'nature_sounds', 'jazz'). Default to 'jazz' if not specified by the user."
             }
         },
         "required": ["track"]
