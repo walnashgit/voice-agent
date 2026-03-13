@@ -321,12 +321,21 @@ class VoicePipeline:
                 logger.info(f"[{sid}] Tool result: {result.success} - {result.message}")
 
             # Send assistant text + TTS audio
+            tts_cost = 0.0
             if response.text:
                 self._session.add_message("assistant", response.text)
                 await self._send_json(AssistantMessage(text=response.text))
                 logger.info(f"[{sid}] Assistant: {response.text}")
 
                 await self._stream_tts(response.text, trace)
+                if self._tts_client:
+                    tts_cost = self._tts_client.last_cost
+
+            # Record costs for this turn
+            stt_cost = self._stt_client.estimated_cost if self._stt_client else 0.0
+            llm_cost = response.cost
+            metrics_collector.add_cost(stt=stt_cost, llm=llm_cost, tts=tts_cost)
+            logger.info(f"[{sid}] Turn cost: stt=${stt_cost:.6f} llm=${llm_cost:.6f} tts=${tts_cost:.6f}")
 
             # Emit trace
             if trace:

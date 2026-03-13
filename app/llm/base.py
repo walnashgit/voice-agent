@@ -17,6 +17,7 @@ class LLMResponse:
     tool_call: Optional[ToolCall] = None
     input_tokens: int = 0
     output_tokens: int = 0
+    cost: float = 0.0  # Estimated cost in USD for this request
 
 
 # Tool definitions for the LLM

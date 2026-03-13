@@ -3,6 +3,7 @@ from typing import AsyncIterator, Optional
 import httpx
 
 from app.tts.base import BaseTTSClient, TTSConfig
+from app.config import get_settings
 from app.logging import get_logger
 
 logger = get_logger("tts.elevenlabs")
@@ -67,7 +68,8 @@ class ElevenLabsTTSClient(BaseTTSClient):
             )
             response.raise_for_status()
 
-            logger.info(f"Synthesized {len(text)} chars -> {len(response.content)} bytes")
+            self._last_cost = len(text) * get_settings().elevenlabs_cost_per_char
+            logger.info(f"Synthesized {len(text)} chars -> {len(response.content)} bytes, cost=${self._last_cost:.6f}")
             return response.content
 
         except httpx.HTTPStatusError as e:
@@ -97,6 +99,8 @@ class ElevenLabsTTSClient(BaseTTSClient):
             }
         }
 
+        self._last_cost = len(text) * get_settings().elevenlabs_cost_per_char
+
         try:
             async with self.client.stream(
                 "POST",
@@ -112,7 +116,7 @@ class ElevenLabsTTSClient(BaseTTSClient):
                         chunk_count += 1
                         yield chunk
 
-                logger.info(f"Streamed {len(text)} chars in {chunk_count} chunks")
+                logger.info(f"Streamed {len(text)} chars in {chunk_count} chunks, cost=${self._last_cost:.6f}")
 
         except httpx.HTTPStatusError as e:
             logger.error(f"ElevenLabs stream HTTP error: {e.response.status_code}")

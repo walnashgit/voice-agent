@@ -17,7 +17,7 @@ def create_llm_client() -> BaseLLMClient:
         if not api_key:
             raise ValueError("Gemini API key not configured. Set LLM_API_KEY or GEMINI_API_KEY.")
 
-        model = getattr(settings, 'gemini_model', 'gemini-1.5-flash')
+        model = getattr(settings, 'gemini_model', 'gemini-2.5-flash')
         return GeminiLLMClient(api_key=api_key, model=model)
 
     elif provider == "ollama":

@@ -16,6 +16,13 @@ class TTSConfig:
 class BaseTTSClient(ABC):
     """Abstract base class for TTS clients."""
 
+    _last_cost: float = 0.0
+
+    @property
+    def last_cost(self) -> float:
+        """Cost (USD) of the most recent synthesize/stream call."""
+        return self._last_cost
+
     @abstractmethod
     async def synthesize(
         self,

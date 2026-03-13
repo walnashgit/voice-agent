@@ -16,6 +16,11 @@ class TranscriptResult:
 class BaseSTTClient(ABC):
     """Base interface for STT clients. Implement this to add new providers."""
 
+    @property
+    def estimated_cost(self) -> float:
+        """Estimated cost (USD) of audio processed so far."""
+        return 0.0
+
     @abstractmethod
     async def start_stream(self) -> None:
         """Initialize the streaming connection."""

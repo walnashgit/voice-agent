@@ -7,6 +7,7 @@ from deepgram import AsyncDeepgramClient
 from deepgram.core.events import EventType
 
 from app.stt.base import BaseSTTClient, TranscriptResult
+from app.config import get_settings
 from app.logging import get_logger
 
 # Fix SSL certificate verification on macOS
@@ -27,6 +28,7 @@ class DeepgramSTTClient(BaseSTTClient):
         self._is_running = False
         self._listen_task: Optional[asyncio.Task] = None
         self._error: Optional[Exception] = None
+        self._total_audio_bytes: int = 0  # Track bytes sent for cost estimation
 
     async def start_stream(self) -> None:
         """Initialize the Deepgram live transcription connection."""
@@ -35,7 +37,7 @@ class DeepgramSTTClient(BaseSTTClient):
         # Connect with streaming options using v1 API for interim_results support
         # Note: Don't specify encoding - let Deepgram auto-detect webm/opus from browser
         self._conn_context = self.client.listen.v1.connect(
-            model="nova-2",
+            model="nova-3",
             language="en",
             smart_format="true",
             interim_results="true",  # Get partial transcripts
@@ -117,10 +119,23 @@ class DeepgramSTTClient(BaseSTTClient):
         logger.info("Deepgram connection closed")
         self._is_running = False
 
+    @property
+    def estimated_cost(self) -> float:
+        """Estimate STT cost based on audio bytes sent.
+
+        WebM/Opus from browser is typically ~6KB/s at default settings.
+        We estimate duration and multiply by per-minute rate.
+        """
+        # ~6000 bytes/sec for webm/opus at typical browser bitrate
+        estimated_seconds = self._total_audio_bytes / 6000.0
+        estimated_minutes = estimated_seconds / 60.0
+        return estimated_minutes * get_settings().stt_cost_per_minute
+
     async def send_audio(self, audio_chunk: bytes) -> None:
         """Send an audio chunk to Deepgram."""
         if self.connection and self._is_running:
             logger.debug(f"Sending audio chunk: {len(audio_chunk)} bytes")
+            self._total_audio_bytes += len(audio_chunk)
             await self.connection.send_media(audio_chunk)
         else:
             logger.warning(f"Cannot send audio: connection={self.connection is not None}, running={self._is_running}")

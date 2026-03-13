@@ -101,13 +101,15 @@ class OllamaLLMClient(BaseLLMClient):
             input_tokens = data.get("prompt_eval_count", 0)
             output_tokens = data.get("eval_count", 0)
 
-            logger.info(f"Ollama response: text='{text[:50] if text else ''}' tool={tool_call}")
+            # Ollama runs locally — zero dollar cost
+            logger.info(f"Ollama response: text='{text[:50] if text else ''}' tool={tool_call} tokens={input_tokens}+{output_tokens}")
 
             return LLMResponse(
                 text=text,
                 tool_call=tool_call,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cost=0.0,
             )
 
         except httpx.HTTPStatusError as e:

@@ -3,6 +3,7 @@ from typing import AsyncIterator, Optional
 from google.cloud import texttospeech_v1 as texttospeech
 
 from app.tts.base import BaseTTSClient, TTSConfig
+from app.config import get_settings
 from app.logging import get_logger
 
 logger = get_logger("tts.google")
@@ -57,7 +58,8 @@ class GoogleTTSClient(BaseTTSClient):
                 audio_config=audio_config,
             )
 
-            logger.info(f"Synthesized {len(text)} chars -> {len(response.audio_content)} bytes")
+            self._last_cost = len(text) * get_settings().google_tts_cost_per_char
+            logger.info(f"Synthesized {len(text)} chars -> {len(response.audio_content)} bytes, cost=${self._last_cost:.6f}")
             return response.audio_content
 
         except Exception as e:

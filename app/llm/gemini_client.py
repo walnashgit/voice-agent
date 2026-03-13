@@ -5,6 +5,7 @@ from google import genai
 from google.genai import types
 
 from app.llm.base import BaseLLMClient, LLMResponse, ToolCall, PLAY_AUDIO_TOOL
+from app.config import get_settings
 from app.logging import get_logger
 
 logger = get_logger("llm.gemini")
@@ -88,13 +89,21 @@ class GeminiLLMClient(BaseLLMClient):
                 input_tokens = getattr(response.usage_metadata, "prompt_token_count", 0)
                 output_tokens = getattr(response.usage_metadata, "candidates_token_count", 0)
 
-            logger.info(f"Gemini response: text='{text[:50]}...' tool={tool_call}")
+            # Calculate cost
+            settings = get_settings()
+            cost = (
+                input_tokens * settings.llm_input_cost_per_token
+                + output_tokens * settings.llm_output_cost_per_token
+            )
+
+            logger.info(f"Gemini response: text='{text[:50]}...' tool={tool_call} tokens={input_tokens}+{output_tokens} cost=${cost:.6f}")
 
             return LLMResponse(
                 text=text,
                 tool_call=tool_call,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cost=cost,
             )
 
         except Exception as e:
