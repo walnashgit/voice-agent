@@ -23,12 +23,13 @@ let audioQueue = [];  // Queue for chunks waiting to be appended
 let isSourceBufferUpdating = false;
 let streamingStarted = false;
 let audioUnlocked = false;  // Track if audio has been unlocked by user gesture
+let pendingChunkConversions = 0;  // Track in-flight blob→ArrayBuffer conversions
 
 // Unlock audio on user interaction (required for autoplay)
 function unlockAudio() {
     if (audioUnlocked) return;
 
-    // Create a short silent buffer and play it to unlock audio
+    // Create a short silent buffer and play it to unlock audio context
     const audioContext = new (window.AudioContext || window.webkitAudioContext)();
     const buffer = audioContext.createBuffer(1, 1, 22050);
     const source = audioContext.createBufferSource();
@@ -36,13 +37,8 @@ function unlockAudio() {
     source.connect(audioContext.destination);
     source.start(0);
 
-    // Also try to play the audio element with empty source
-    audioPlayer.muted = true;
-    audioPlayer.play().then(() => {
-        audioPlayer.pause();
-        audioPlayer.muted = false;
-        audioPlayer.currentTime = 0;
-    }).catch(() => {});
+    // Ensure the audio element is not muted
+    audioPlayer.muted = false;
 
     audioUnlocked = true;
     console.log('Audio unlocked');
@@ -189,10 +185,12 @@ function handleAudioStart(message) {
     audioQueue = [];
     isSourceBufferUpdating = false;
     streamingStarted = false;
+    pendingChunkConversions = 0;
 
-    // Stop any current playback
+    // Stop any current playback and ensure unmuted
     audioPlayer.pause();
     audioPlayer.currentTime = 0;
+    audioPlayer.muted = false;
 
     // Check if MediaSource is supported and can handle MP3
     const mseSupported = window.MediaSource && MediaSource.isTypeSupported('audio/mpeg');
@@ -249,10 +247,15 @@ function handleAudioStart(message) {
 }
 
 async function handleAudioChunk(blob) {
+    // Increment BEFORE await so endStream knows chunks are still in-flight
+    pendingChunkConversions++;
+
     // Convert blob to ArrayBuffer and queue it
     const arrayBuffer = await blob.arrayBuffer();
     audioQueue.push(new Uint8Array(arrayBuffer));
+    pendingChunkConversions--;
 
+    console.log(`Audio chunk received: ${arrayBuffer.byteLength} bytes, queued: ${audioQueue.length}, pending: ${pendingChunkConversions}`);
     audioStatus.textContent = `Streaming audio... (${audioQueue.length} chunks queued)`;
 
     // Try to process the queue
@@ -269,7 +272,6 @@ function processAudioQueue() {
     if (audioQueue.length > 0) {
         isSourceBufferUpdating = true;
         const chunk = audioQueue.shift();
-
         try {
             sourceBuffer.appendBuffer(chunk);
 
@@ -326,8 +328,8 @@ async function handleAudioEnd() {
 
     // Wait for any remaining chunks to be processed, then end the stream
     const endStream = () => {
-        if (audioQueue.length > 0 || isSourceBufferUpdating) {
-            // Still processing, wait a bit
+        if (audioQueue.length > 0 || isSourceBufferUpdating || pendingChunkConversions > 0) {
+            // Still processing or converting, wait a bit
             setTimeout(endStream, 50);
             return;
         }
