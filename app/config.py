@@ -20,9 +20,14 @@ class Settings(BaseSettings):
     deepgram_api_key: str = ""  # Alternative env var name
 
     # LLM settings
-    llm_provider: str = "anthropic"
+    llm_provider: str = "gemini"  # gemini, ollama
     llm_api_key: str = ""
-    anthropic_api_key: str = ""  # Alternative env var name
+    gemini_api_key: str = ""  # Alternative env var name
+    gemini_model: str = "gemini-1.5-flash"
+
+    # Ollama settings (for local LLM)
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.2"
 
     # TTS settings
     tts_provider: str = "elevenlabs"
@@ -35,7 +40,7 @@ class Settings(BaseSettings):
 
     @property
     def effective_llm_api_key(self) -> str:
-        return self.llm_api_key or self.anthropic_api_key
+        return self.llm_api_key or self.gemini_api_key
 
     @property
     def effective_tts_api_key(self) -> str:

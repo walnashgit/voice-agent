@@ -52,6 +52,25 @@ function appendFinalTranscript(text) {
     transcriptContent.scrollTop = transcriptContent.scrollHeight;
 }
 
+function appendAssistantMessage(text) {
+    // Add a line break before assistant response
+    const br = document.createElement('br');
+    transcriptContent.appendChild(br);
+
+    // Add assistant message with different styling
+    const span = document.createElement('span');
+    span.className = 'assistant';
+    span.textContent = '🤖 ' + text;
+    transcriptContent.appendChild(span);
+
+    // Add another line break after
+    const br2 = document.createElement('br');
+    transcriptContent.appendChild(br2);
+
+    // Auto-scroll to bottom
+    transcriptContent.scrollTop = transcriptContent.scrollHeight;
+}
+
 function updatePartialTranscript(text) {
     // Create or update partial span
     if (!currentPartialSpan) {
@@ -116,6 +135,9 @@ function handleMessage(message) {
             break;
         case 'final_transcript':
             appendFinalTranscript(message.text);
+            break;
+        case 'assistant_message':
+            appendAssistantMessage(message.text);
             break;
         case 'play_audio':
             audioStatus.textContent = `Playing: ${message.track}`;

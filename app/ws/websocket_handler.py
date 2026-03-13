@@ -1,6 +1,7 @@
 import asyncio
 import json
-from typing import Any, Optional
+from dataclasses import dataclass, field
+from typing import Any, Optional, Callable, Awaitable
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -11,12 +12,40 @@ from app.schemas import (
     ClientMessageType,
     PartialTranscriptMessage,
     FinalTranscriptMessage,
+    AssistantMessage,
     PlayAudioMessage,
 )
 from app.stt.base import BaseSTTClient
 from app.stt.stt_client import create_stt_client
+from app.llm.base import BaseLLMClient
+from app.llm.llm_client import create_llm_client
 
 logger = get_logger("websocket")
+
+
+@dataclass
+class TurnDetector:
+    """Buffers transcripts and detects complete turns."""
+    on_turn_complete: Callable[[str], Awaitable[None]]
+    _buffer: list[str] = field(default_factory=list)
+
+    def add_final_transcript(self, text: str) -> None:
+        """Add a final transcript segment to the buffer."""
+        if text.strip():
+            self._buffer.append(text.strip())
+
+    async def end_turn(self) -> Optional[str]:
+        """Called when speech_final is detected. Returns the complete utterance."""
+        if self._buffer:
+            complete_utterance = " ".join(self._buffer)
+            self._buffer.clear()
+            await self.on_turn_complete(complete_utterance)
+            return complete_utterance
+        return None
+
+    def clear(self) -> None:
+        """Clear the buffer."""
+        self._buffer.clear()
 
 
 async def send_partial_transcript(websocket: WebSocket, text: str) -> None:
@@ -26,6 +55,11 @@ async def send_partial_transcript(websocket: WebSocket, text: str) -> None:
 
 async def send_final_transcript(websocket: WebSocket, text: str) -> None:
     message = FinalTranscriptMessage(text=text)
+    await websocket.send_text(message.model_dump_json())
+
+
+async def send_assistant_message(websocket: WebSocket, text: str) -> None:
+    message = AssistantMessage(text=text)
     await websocket.send_text(message.model_dump_json())
 
 
@@ -48,33 +82,35 @@ def parse_client_message(text: str) -> dict[str, Any]:
 async def transcript_listener(
     websocket: WebSocket,
     stt_client: BaseSTTClient,
-    session_id: str,
+    session: SessionState,
+    turn_detector: TurnDetector,
     stop_event: asyncio.Event,
-) -> Optional[str]:
-    """Background task to listen for transcripts and send them to the client."""
-    final_transcript_parts: list[str] = []
-
+) -> None:
+    """Background task to listen for transcripts and detect turns."""
     try:
         async for result in stt_client.receive_transcripts():
             if stop_event.is_set():
                 break
 
             if result.is_final:
-                final_transcript_parts.append(result.text)
-                logger.info(f"[{session_id}] Final transcript: {result.text}")
+                # Add to turn buffer and send to client
+                turn_detector.add_final_transcript(result.text)
+                logger.info(f"[{session.session_id}] Final transcript: {result.text}")
                 await send_final_transcript(websocket, result.text)
             else:
-                logger.debug(f"[{session_id}] Partial transcript: {result.text}")
+                # Send partial to client (not buffered)
                 await send_partial_transcript(websocket, result.text)
 
-            # If speech_final is detected, we have a complete utterance
+            # Check if turn is complete (user stopped speaking)
             if result.speech_final:
-                logger.info(f"[{session_id}] Speech final detected")
+                logger.info(f"[{session.session_id}] Turn complete (speech_final detected)")
+                session.increment_turn()
+                complete_utterance = await turn_detector.end_turn()
+                if complete_utterance:
+                    logger.info(f"[{session.session_id}] Complete utterance: {complete_utterance}")
 
     except Exception as e:
-        logger.error(f"[{session_id}] Transcript listener error: {e}")
-
-    return " ".join(final_transcript_parts) if final_transcript_parts else None
+        logger.error(f"[{session.session_id}] Transcript listener error: {e}")
 
 
 async def handle_websocket(websocket: WebSocket) -> None:
@@ -85,9 +121,45 @@ async def handle_websocket(websocket: WebSocket) -> None:
     logger.info(f"WebSocket connected, session: {session.session_id}, active: {session_manager.active_sessions()}")
 
     stt_client: Optional[BaseSTTClient] = None
+    llm_client: Optional[BaseLLMClient] = None
     transcript_task: Optional[asyncio.Task] = None
+    turn_detector: Optional[TurnDetector] = None
     stop_event = asyncio.Event()
     session_started = False
+
+    async def on_turn_complete(utterance: str) -> None:
+        """Callback when a complete turn is detected."""
+        nonlocal llm_client
+
+        # Add user message to conversation history
+        session.add_message("user", utterance)
+
+        # Process with LLM
+        if llm_client:
+            try:
+                logger.info(f"[{session.session_id}] Sending to LLM: {utterance}")
+
+                response = await llm_client.generate_response(
+                    user_message=utterance,
+                    conversation_history=session.conversation_history[:-1],  # Exclude current message
+                )
+
+                # Handle tool call if present
+                if response.tool_call:
+                    logger.info(f"[{session.session_id}] Tool call: {response.tool_call.name}")
+                    if response.tool_call.name == "play_audio":
+                        track = response.tool_call.args.get("track", "unknown")
+                        await send_play_audio(websocket, track)
+
+                # Send assistant's text response
+                if response.text:
+                    session.add_message("assistant", response.text)
+                    await send_assistant_message(websocket, response.text)
+                    logger.info(f"[{session.session_id}] Assistant: {response.text}")
+
+            except Exception as e:
+                logger.error(f"[{session.session_id}] LLM error: {e}")
+                await send_assistant_message(websocket, "I'm sorry, I encountered an error processing your request.")
 
     try:
         while True:
@@ -106,22 +178,30 @@ async def handle_websocket(websocket: WebSocket) -> None:
                     if client_session_id:
                         logger.info(f"[{session.session_id}] Client session ID: {client_session_id}")
 
-                    # Initialize STT client
+                    # Initialize STT client, LLM client, and turn detector
                     try:
                         stt_client = create_stt_client()
                         await stt_client.start_stream()
 
+                        # Initialize LLM client
+                        llm_client = create_llm_client()
+                        logger.info(f"[{session.session_id}] LLM client initialized")
+
+                        turn_detector = TurnDetector(on_turn_complete=on_turn_complete)
+
                         # Start transcript listener task
                         stop_event.clear()
                         transcript_task = asyncio.create_task(
-                            transcript_listener(websocket, stt_client, session.session_id, stop_event)
+                            transcript_listener(
+                                websocket, stt_client, session, turn_detector, stop_event
+                            )
                         )
 
                         session_started = True
-                        logger.info(f"[{session.session_id}] Session started with STT")
+                        logger.info(f"[{session.session_id}] Session started with STT and LLM")
                     except Exception as e:
-                        logger.error(f"[{session.session_id}] Failed to start STT: {e}")
-                        await send_final_transcript(websocket, f"[STT Error: {e}]")
+                        logger.error(f"[{session.session_id}] Failed to start session: {e}")
+                        await send_final_transcript(websocket, f"[Session Error: {e}]")
 
                 elif msg_type == ClientMessageType.END_SESSION:
                     # Handle end_session
@@ -134,7 +214,6 @@ async def handle_websocket(websocket: WebSocket) -> None:
                         await stt_client.close()
 
                         if transcript_task:
-                            # Give it a moment to process final transcripts
                             try:
                                 await asyncio.wait_for(transcript_task, timeout=2.0)
                             except asyncio.TimeoutError:
@@ -144,7 +223,17 @@ async def handle_websocket(websocket: WebSocket) -> None:
                         stt_client = None
                         transcript_task = None
 
-                    logger.info(f"[{session.session_id}] Session ended")
+                    # Close LLM client
+                    if llm_client:
+                        await llm_client.close()
+                        llm_client = None
+
+                    # Clear any remaining buffer
+                    if turn_detector:
+                        turn_detector.clear()
+                        turn_detector = None
+
+                    logger.info(f"[{session.session_id}] Session ended, turns: {session.turn_count}")
 
                 else:
                     logger.warning(f"[{session.session_id}] Unknown message type: {msg_type}")
@@ -155,7 +244,6 @@ async def handle_websocket(websocket: WebSocket) -> None:
 
                 if session_started and stt_client:
                     await stt_client.send_audio(audio_data)
-                    logger.debug(f"[{session.session_id}] Sent audio chunk: {len(audio_data)} bytes")
                 else:
                     logger.warning(f"[{session.session_id}] Received audio before session start")
 
@@ -168,6 +256,8 @@ async def handle_websocket(websocket: WebSocket) -> None:
         if stt_client:
             stop_event.set()
             await stt_client.close()
+        if llm_client:
+            await llm_client.close()
         if transcript_task and not transcript_task.done():
             transcript_task.cancel()
 
