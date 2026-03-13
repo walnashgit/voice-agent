@@ -70,8 +70,32 @@ class CostBreakdown(BaseModel):
     tts: float
 
 
+class LatencyBreakdown(BaseModel):
+    # Speech detection
+    speech_capture_delay: float = 0.0
+    endpointing_latency: float = 0.0
+    # STT
+    stt_ttfb: float = 0.0
+    stt_final_latency: float = 0.0
+    # Pipeline orchestration
+    orchestrator_delay: float = 0.0
+    # LLM
+    llm_ttft: float = 0.0
+    llm_generation_time: float = 0.0
+    llm_total_latency: float = 0.0
+    # TTS
+    tts_ttfa: float = 0.0
+    tts_synthesis_time: float = 0.0
+    tts_total_latency: float = 0.0
+    # Playback
+    audio_playback_delay: float = 0.0
+    # End-to-end
+    response_latency: float = 0.0
+
+
 class MetricsResponse(BaseModel):
     active_sessions: int
     total_turns: int
     avg_latency_ms: float
+    latency: LatencyBreakdown
     cost: CostBreakdown

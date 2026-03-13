@@ -1,4 +1,6 @@
 import asyncio
+import json
+import uuid
 from dataclasses import dataclass, field
 from typing import Optional, Callable, Awaitable
 
@@ -13,6 +15,8 @@ from app.llm.llm_client import create_llm_client
 from app.tts.base import BaseTTSClient
 from app.tts.tts_client import create_tts_client
 from app.tools import ToolRouter, PlayAudioTool
+from app.metrics.metrics_collector import metrics_collector
+from app.pipeline.turn_trace import TurnTrace
 from app.schemas import (
     PartialTranscriptMessage,
     FinalTranscriptMessage,
@@ -72,6 +76,9 @@ class VoicePipeline:
         self._stop_event = asyncio.Event()
         self._running = False
 
+        # Per-turn latency trace (reset each turn)
+        self._trace: Optional[TurnTrace] = None
+
     @property
     def running(self) -> bool:
         return self._running
@@ -83,6 +90,19 @@ class VoicePipeline:
 
     async def _send_bytes(self, data: bytes) -> None:
         await self._websocket.send_bytes(data)
+
+    # -- Trace helpers --
+
+    def _new_trace(self) -> TurnTrace:
+        """Create a fresh trace for a new turn."""
+        turn_id = f"{self._session.session_id}:{self._session.turn_count + 1}:{uuid.uuid4().hex[:8]}"
+        return TurnTrace(turn_id=turn_id)
+
+    def _emit_trace(self, trace: TurnTrace) -> None:
+        """Log the completed trace as structured JSON and record in metrics."""
+        log_dict = trace.to_log_dict()
+        logger.info(f"[{self._session.session_id}] Turn trace: {json.dumps(log_dict)}")
+        metrics_collector.turn_completed(trace)
 
     # -- Lifecycle --
 
@@ -162,6 +182,9 @@ class VoicePipeline:
     async def send_audio(self, audio_chunk: bytes) -> None:
         """Forward an audio chunk to the STT client."""
         if self._running and self._stt_client:
+            # Mark STT stream start on first audio of a new turn
+            if self._trace is not None:
+                self._trace.mark_stt_stream_start()
             await self._stt_client.send_audio(audio_chunk)
 
     # -- Internal: transcript listener --
@@ -174,6 +197,18 @@ class VoicePipeline:
                 if self._stop_event.is_set():
                     break
 
+                # Lazily create a trace for the new turn on first speech
+                if result.text.strip():
+                    if self._trace is None:
+                        self._trace = self._new_trace()
+                        # First speech detected — mark user speech start
+                        self._trace.mark_user_speech_start()
+                        # Since audio is already streaming, stt_stream_start ≈ speech start
+                        self._trace.mark_stt_stream_start()
+
+                    # First transcript token from STT
+                    self._trace.mark_stt_first_token()
+
                 if result.is_final:
                     self._turn_detector.add_final_transcript(result.text)
                     logger.info(f"[{sid}] Final transcript: {result.text}")
@@ -182,6 +217,10 @@ class VoicePipeline:
                     await self._send_json(PartialTranscriptMessage(text=result.text))
 
                 if result.speech_final:
+                    # VAD detected end of speech
+                    if self._trace:
+                        self._trace.mark_user_speech_end()
+                        self._trace.mark_stt_final()
                     logger.info(f"[{sid}] Turn complete (speech_final)")
                     self._session.increment_turn()
                     await self._turn_detector.end_turn()
@@ -194,17 +233,29 @@ class VoicePipeline:
     async def _on_turn_complete(self, utterance: str) -> None:
         """Called when a complete user turn is detected. Runs LLM → Tools → TTS."""
         sid = self._session.session_id
+        trace = self._trace  # Capture current trace
+        self._trace = None  # Allow next turn to start fresh
+
         self._session.add_message("user", utterance)
 
         if not self._llm_client:
             return
 
         try:
+            # LLM request
+            if trace:
+                trace.mark_llm_request()
             logger.info(f"[{sid}] Sending to LLM: {utterance}")
+
             response = await self._llm_client.generate_response(
                 user_message=utterance,
                 conversation_history=self._session.conversation_history[:-1],
             )
+
+            # LLM response complete (non-streaming LLM: first_token ≈ last_token)
+            if trace:
+                trace.mark_llm_first_token()
+                trace.mark_llm_last_token()
 
             # Execute tool call if present
             if response.tool_call and self._tool_router:
@@ -218,21 +269,30 @@ class VoicePipeline:
                 await self._send_json(AssistantMessage(text=response.text))
                 logger.info(f"[{sid}] Assistant: {response.text}")
 
-                await self._stream_tts(response.text)
+                await self._stream_tts(response.text, trace)
+
+            # Emit trace
+            if trace:
+                self._emit_trace(trace)
 
         except Exception as e:
             logger.error(f"[{sid}] LLM error: {e}")
+            self._trace = None
             await self._send_json(
                 AssistantMessage(text="I'm sorry, I encountered an error processing your request.")
             )
 
-    async def _stream_tts(self, text: str) -> None:
+    async def _stream_tts(self, text: str, trace: Optional[TurnTrace] = None) -> None:
         """Stream TTS audio to the client."""
         if not self._tts_client:
             return
 
         sid = self._session.session_id
         try:
+            # Mark TTS request
+            if trace:
+                trace.mark_tts_request()
+
             logger.info(f"[{sid}] Starting TTS for: {text[:50]}...")
             await self._send_json(
                 AudioStartMessage(
@@ -242,8 +302,18 @@ class VoicePipeline:
             )
             chunk_count = 0
             async for audio_chunk in self._tts_client.stream(text):
+                if chunk_count == 0 and trace:
+                    # First audio chunk received from TTS
+                    trace.mark_tts_first_audio()
+                    # Audio is sent to client immediately = playback begins
+                    trace.mark_bot_audio_play()
                 await self._send_bytes(audio_chunk)
                 chunk_count += 1
+
+            # Mark last audio chunk
+            if trace and chunk_count > 0:
+                trace.mark_tts_last_audio()
+
             await self._send_json(AudioEndMessage())
             logger.info(f"[{sid}] TTS complete: {chunk_count} chunks sent")
         except Exception as e:
