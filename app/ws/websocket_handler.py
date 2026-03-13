@@ -19,6 +19,7 @@ from app.stt.base import BaseSTTClient
 from app.stt.stt_client import create_stt_client
 from app.llm.base import BaseLLMClient
 from app.llm.llm_client import create_llm_client
+from app.tools import ToolRouter, PlayAudioTool
 
 logger = get_logger("websocket")
 
@@ -122,14 +123,19 @@ async def handle_websocket(websocket: WebSocket) -> None:
 
     stt_client: Optional[BaseSTTClient] = None
     llm_client: Optional[BaseLLMClient] = None
+    tool_router: Optional[ToolRouter] = None
     transcript_task: Optional[asyncio.Task] = None
     turn_detector: Optional[TurnDetector] = None
     stop_event = asyncio.Event()
     session_started = False
 
+    # Create a bound callback for sending play_audio messages
+    async def _send_play_audio(track: str) -> None:
+        await send_play_audio(websocket, track)
+
     async def on_turn_complete(utterance: str) -> None:
         """Callback when a complete turn is detected."""
-        nonlocal llm_client
+        nonlocal llm_client, tool_router
 
         # Add user message to conversation history
         session.add_message("user", utterance)
@@ -145,11 +151,10 @@ async def handle_websocket(websocket: WebSocket) -> None:
                 )
 
                 # Handle tool call if present
-                if response.tool_call:
+                if response.tool_call and tool_router:
                     logger.info(f"[{session.session_id}] Tool call: {response.tool_call.name}")
-                    if response.tool_call.name == "play_audio":
-                        track = response.tool_call.args.get("track", "unknown")
-                        await send_play_audio(websocket, track)
+                    result = await tool_router.execute(response.tool_call)
+                    logger.info(f"[{session.session_id}] Tool result: {result.success} - {result.message}")
 
                 # Send assistant's text response
                 if response.text:
@@ -178,7 +183,7 @@ async def handle_websocket(websocket: WebSocket) -> None:
                     if client_session_id:
                         logger.info(f"[{session.session_id}] Client session ID: {client_session_id}")
 
-                    # Initialize STT client, LLM client, and turn detector
+                    # Initialize STT client, LLM client, tool router, and turn detector
                     try:
                         stt_client = create_stt_client()
                         await stt_client.start_stream()
@@ -186,6 +191,11 @@ async def handle_websocket(websocket: WebSocket) -> None:
                         # Initialize LLM client
                         llm_client = create_llm_client()
                         logger.info(f"[{session.session_id}] LLM client initialized")
+
+                        # Initialize tool router and register tools
+                        tool_router = ToolRouter()
+                        tool_router.register(PlayAudioTool(send_callback=_send_play_audio))
+                        logger.info(f"[{session.session_id}] Tool router initialized with tools: {tool_router.available_tools}")
 
                         turn_detector = TurnDetector(on_turn_complete=on_turn_complete)
 
@@ -198,7 +208,7 @@ async def handle_websocket(websocket: WebSocket) -> None:
                         )
 
                         session_started = True
-                        logger.info(f"[{session.session_id}] Session started with STT and LLM")
+                        logger.info(f"[{session.session_id}] Session started with STT, LLM, and tools")
                     except Exception as e:
                         logger.error(f"[{session.session_id}] Failed to start session: {e}")
                         await send_final_transcript(websocket, f"[Session Error: {e}]")
