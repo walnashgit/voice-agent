@@ -7,6 +7,7 @@ let isMuted = false;
 let isSessionActive = false;
 
 // DOM elements
+const connectBtn = document.getElementById('connectBtn');
 const muteBtn = document.getElementById('muteBtn');
 const clearBtn = document.getElementById('clearBtn');
 const statusDot = document.getElementById('statusDot');
@@ -50,6 +51,16 @@ function updateStatus(status, isConnected = false, isRec = false) {
     statusText.textContent = status;
     statusDot.classList.toggle('connected', isConnected && !isRec);
     statusDot.classList.toggle('recording', isRec);
+}
+
+function updateConnectButton() {
+    if (isSessionActive) {
+        connectBtn.textContent = 'Disconnect';
+        connectBtn.classList.add('active');
+    } else {
+        connectBtn.textContent = 'Connect';
+        connectBtn.classList.remove('active');
+    }
 }
 
 function updateMuteButton() {
@@ -138,14 +149,16 @@ function connectWebSocket() {
 
     websocket.onopen = () => {
         updateStatus('Connected', true);
-        // Auto-start the session once connected
-        startSession();
+        connectBtn.disabled = false;
     };
 
     websocket.onclose = () => {
         updateStatus('Disconnected', false);
+        connectBtn.disabled = true;
         muteBtn.disabled = true;
-        isSessionActive = false;
+        if (isSessionActive) {
+            cleanupSession();
+        }
         // Try to reconnect after 2 seconds
         setTimeout(connectWebSocket, 2000);
     };
@@ -374,7 +387,8 @@ async function handleAudioEnd() {
 }
 
 async function startSession() {
-    if (isSessionActive) return;
+    // Unlock audio during user gesture (required for autoplay)
+    unlockAudio();
 
     try {
         audioStream = await navigator.mediaDevices.getUserMedia({
@@ -415,6 +429,7 @@ async function startSession() {
         audioStatus.textContent = 'Listening...';
 
         updateStatus('Listening', true, true);
+        updateConnectButton();
         updateMuteButton();
         muteBtn.disabled = false;
 
@@ -426,27 +441,63 @@ async function startSession() {
 
     } catch (error) {
         console.error('Error starting session:', error);
-        updateStatus('Mic access denied', true, false);
+        alert('Could not access microphone. Please allow microphone access.');
+    }
+}
+
+function cleanupSession() {
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+    }
+    if (audioStream) {
+        audioStream.getTracks().forEach(track => track.stop());
+        audioStream = null;
+    }
+
+    // Clear any remaining partial transcript
+    if (currentPartialSpan) {
+        currentPartialSpan.remove();
+        currentPartialSpan = null;
+    }
+
+    isSessionActive = false;
+    isMuted = false;
+    muteBtn.disabled = true;
+    updateConnectButton();
+    updateMuteButton();
+}
+
+function stopSession() {
+    if (websocket?.readyState === WebSocket.OPEN) {
+        websocket.send(JSON.stringify({ type: 'end_session' }));
+    }
+
+    cleanupSession();
+    updateStatus('Connected', true, false);
+    audioStatus.textContent = 'Waiting for response...';
+}
+
+function toggleConnect() {
+    if (isSessionActive) {
+        stopSession();
+    } else {
+        startSession();
     }
 }
 
 function toggleMute() {
-    // Unlock audio on first user interaction
-    unlockAudio();
-
     isMuted = !isMuted;
     updateMuteButton();
 
     if (isMuted) {
         updateStatus('Muted', true, false);
-        audioStatus.textContent = 'Microphone muted';
     } else {
         updateStatus('Listening', true, true);
-        audioStatus.textContent = 'Listening...';
     }
 }
 
 // Event listeners
+connectBtn.addEventListener('click', toggleConnect);
 muteBtn.addEventListener('click', toggleMute);
 clearBtn.addEventListener('click', clearTranscripts);
 
