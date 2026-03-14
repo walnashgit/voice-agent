@@ -226,6 +226,10 @@ function handleMessage(message) {
             updateMuteButton();
             muteBtn.disabled = false;
             audioStatus.textContent = 'Listening...';
+            // Start recording now that the server pipeline (including Deepgram) is ready
+            if (mediaRecorder && mediaRecorder.state === 'inactive') {
+                mediaRecorder.start(100);
+            }
             break;
         case 'partial_transcript':
             updatePartialTranscript(message.text);
@@ -460,8 +464,6 @@ async function startSession() {
             }
         };
 
-        // Start recording immediately so audio flows to keep Deepgram alive
-        mediaRecorder.start(100);
         isMuted = false;
 
         // Reset audio state
@@ -477,6 +479,7 @@ async function startSession() {
         audioStatus.textContent = 'Initializing...';
 
         // Send start_session message — session becomes active when server responds with session_ready
+        // MediaRecorder starts after session_ready to avoid sending audio before Deepgram is ready
         websocket.send(JSON.stringify({
             type: 'start_session',
             session_id: crypto.randomUUID()

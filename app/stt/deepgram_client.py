@@ -31,6 +31,7 @@ class DeepgramSTTClient(BaseSTTClient):
         self._error: Optional[Exception] = None
         self._connection_start_time: Optional[float] = None  # Track connection duration for cost
         self._last_reported_cost: float = 0.0  # Track cost already reported to avoid double-counting
+        self._ready_event: asyncio.Event = asyncio.Event()  # Gate for connection readiness
 
     async def start_stream(self) -> None:
         """Initialize the Deepgram live transcription connection."""
@@ -60,6 +61,12 @@ class DeepgramSTTClient(BaseSTTClient):
         self._connection_start_time = time.monotonic()
         self._listen_task = asyncio.create_task(self._start_listening())
 
+        # Wait for the connection to be fully open before returning
+        try:
+            await asyncio.wait_for(self._ready_event.wait(), timeout=5.0)
+        except asyncio.TimeoutError:
+            logger.warning("Deepgram connection OPEN event timed out after 5s, proceeding anyway")
+
         logger.info("Deepgram connection started")
 
     async def _start_listening(self) -> None:
@@ -75,6 +82,7 @@ class DeepgramSTTClient(BaseSTTClient):
     def _on_open(self, _) -> None:
         """Handle connection open event."""
         logger.info("Deepgram WebSocket opened")
+        self._ready_event.set()
 
     def _on_message(self, message) -> None:
         """Handle incoming message events."""
