@@ -69,6 +69,7 @@ class ElevenLabsTTSClient(BaseTTSClient):
             response.raise_for_status()
 
             self._last_cost = len(text) * get_settings().elevenlabs_cost_per_char
+            self._turn_cost += self._last_cost
             logger.info(f"Synthesized {len(text)} chars -> {len(response.content)} bytes, cost=${self._last_cost:.6f}")
             return response.content
 
@@ -100,6 +101,7 @@ class ElevenLabsTTSClient(BaseTTSClient):
         }
 
         self._last_cost = len(text) * get_settings().elevenlabs_cost_per_char
+        self._turn_cost += self._last_cost
 
         try:
             async with self.client.stream(

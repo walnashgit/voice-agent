@@ -4,7 +4,6 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Optional, Callable, Awaitable
-# import numpy as np
 
 from fastapi import WebSocket
 
@@ -220,20 +219,7 @@ class VoicePipeline:
     async def send_audio(self, audio_chunk: bytes) -> None:
         """Forward an audio chunk to the STT client."""
         if self._running and self._stt_client:
-            # Mark when we first start sending audio to STT for this turn.
-            # Audio streams continuously, but if no trace exists yet we note
-            # the time so we can retroactively set user_speech_start when the
-            # first transcript arrives.
-            if self._audio_start_ts is None:
-                self._audio_start_ts = time.monotonic()
             await self._stt_client.send_audio(audio_chunk)
-    
-    # def is_speech(audio_chunk):
-
-    #     audio = np.frombuffer(audio_chunk, dtype=np.int16)
-    #     energy = np.sqrt(np.mean(audio**2))
-
-    #     return energy > SPEECH_THRESHOLD
 
     # -- Internal: transcript listener --
 
@@ -250,15 +236,20 @@ class VoicePipeline:
                 if self._stop_event.is_set():
                     break
 
+                # Deepgram VAD detected speech onset — mark timestamps
+                if result.speech_started:
+                    if self._audio_start_ts is None:
+                        self._audio_start_ts = result.received_ts
+                    continue
+
                 # Lazily create a trace for the new turn on first speech
                 if result.text.strip():
                     if self._trace is None:
                         self._trace = self._new_trace()
-                        # user_speech_start ≈ when audio first arrived at STT
-                        # (captured before any transcript was produced)
+                        # user_speech_start from Deepgram's SpeechStarted event
                         self._trace.mark_user_speech_start(self._audio_start_ts)
-                        # stt_stream_start = same as audio start
                         self._trace.mark_stt_stream_start(self._audio_start_ts)
+                        self._trace.mark_user_perceived_speech_start(result.received_ts - 0.5) # 0.5 seconds delay to account for VAD detection latency
 
                     # First partial/final transcript token — use STT callback timestamp
                     self._trace.mark_stt_first_token(result.received_ts)
@@ -426,8 +417,6 @@ class VoicePipeline:
                     flush_text, display_text = item
 
                     if not audio_header_sent:
-                        if trace:
-                            trace.mark_tts_request()
                         await self._send_json(
                             AudioStartMessage(
                                 format=self._tts_client.audio_format,
@@ -442,6 +431,8 @@ class VoicePipeline:
                     )
 
                     # Stream this chunk's audio to client
+                    if trace:
+                        trace.mark_tts_request()
                     chunk_count = 0
                     async for audio_chunk in self._tts_client.stream(flush_text):
                         if chunk_count == 0 and trace:
@@ -489,7 +480,7 @@ class VoicePipeline:
                 logger.info(f"[{sid}] Assistant: {full_text}")
 
             # Record costs for this turn
-            tts_cost = self._tts_client.last_cost if self._tts_client and tts_started else 0.0
+            tts_cost = self._tts_client.turn_cost if self._tts_client and tts_started else 0.0
             stt_cost = self._stt_client.estimated_cost if self._stt_client else 0.0
             metrics_collector.add_cost(stt=stt_cost, llm=llm_cost, tts=tts_cost)
             logger.info(f"[{sid}] Turn cost: stt=${stt_cost:.6f} llm=${llm_cost:.6f} tts=${tts_cost:.6f}")

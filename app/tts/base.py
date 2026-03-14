@@ -17,11 +17,19 @@ class BaseTTSClient(ABC):
     """Abstract base class for TTS clients."""
 
     _last_cost: float = 0.0
+    _turn_cost: float = 0.0
 
     @property
     def last_cost(self) -> float:
         """Cost (USD) of the most recent synthesize/stream call."""
         return self._last_cost
+
+    @property
+    def turn_cost(self) -> float:
+        """Accumulated cost (USD) for the current turn. Resets on read."""
+        cost = self._turn_cost
+        self._turn_cost = 0.0
+        return cost
 
     @abstractmethod
     async def synthesize(

@@ -59,6 +59,7 @@ class GoogleTTSClient(BaseTTSClient):
             )
 
             self._last_cost = len(text) * get_settings().google_tts_cost_per_char
+            self._turn_cost += self._last_cost
             logger.info(f"Synthesized {len(text)} chars -> {len(response.audio_content)} bytes, cost=${self._last_cost:.6f}")
             return response.audio_content
 

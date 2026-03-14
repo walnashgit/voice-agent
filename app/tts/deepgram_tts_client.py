@@ -57,7 +57,8 @@ class DeepgramTTSClient(BaseTTSClient):
             response.raise_for_status()
 
             self._last_cost = len(text) * get_settings().deepgram_tts_cost_per_char
-            logger.info(f"Synthesized {len(text)} chars -> {len(response.content)} bytes, cost=${self._last_cost:.6f}")
+            self._turn_cost += self._last_cost
+            logger.debug(f"Synthesized {len(text)} chars -> {len(response.content)} bytes, cost=${self._last_cost:.6f}")
             return response.content
 
         except httpx.HTTPStatusError as e:
@@ -78,6 +79,7 @@ class DeepgramTTSClient(BaseTTSClient):
         url = f"{self.base_url}?model={model}&encoding=mp3"
 
         self._last_cost = len(text) * get_settings().deepgram_tts_cost_per_char
+        self._turn_cost += self._last_cost
 
         try:
             async with self.client.stream(

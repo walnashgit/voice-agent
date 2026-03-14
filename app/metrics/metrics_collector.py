@@ -29,6 +29,7 @@ class LatencyStats:
     endpointing_latency: list[float] = field(default_factory=list)
     # STT
     stt_ttfb: list[float] = field(default_factory=list)
+    stt_perceived_ttfb: list[float] = field(default_factory=list)
     stt_final_latency: list[float] = field(default_factory=list)
     # Pipeline orchestration
     orchestrator_delay: list[float] = field(default_factory=list)
@@ -58,6 +59,7 @@ class LatencyStats:
             "speech_capture_delay": round(_avg(self.speech_capture_delay), 2),
             "endpointing_latency": round(_avg(self.endpointing_latency), 2),
             "stt_ttfb": round(_avg(self.stt_ttfb), 2),
+            "stt_perceived_ttfb": round(_avg(self.stt_perceived_ttfb), 2),
             "stt_final_latency": round(_avg(self.stt_final_latency), 2),
             "orchestrator_delay": round(_avg(self.orchestrator_delay), 2),
             "llm_ttft": round(_avg(self.llm_ttft), 2),

@@ -10,6 +10,7 @@ class TranscriptResult:
     is_final: bool
     confidence: Optional[float] = None
     speech_final: bool = False  # End of speech detected
+    speech_started: bool = False  # VAD detected speech onset
     received_ts: float = field(default_factory=time.monotonic)  # When the STT provider emitted this result
 
 

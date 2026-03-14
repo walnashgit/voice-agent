@@ -1,5 +1,6 @@
 import asyncio
 import os
+import time
 from typing import AsyncIterator, Optional
 
 import certifi
@@ -28,7 +29,8 @@ class DeepgramSTTClient(BaseSTTClient):
         self._is_running = False
         self._listen_task: Optional[asyncio.Task] = None
         self._error: Optional[Exception] = None
-        self._total_audio_bytes: int = 0  # Track bytes sent for cost estimation
+        self._connection_start_time: Optional[float] = None  # Track connection duration for cost
+        self._last_reported_cost: float = 0.0  # Track cost already reported to avoid double-counting
 
     async def start_stream(self) -> None:
         """Initialize the Deepgram live transcription connection."""
@@ -55,6 +57,7 @@ class DeepgramSTTClient(BaseSTTClient):
 
         # Start listening in background
         self._is_running = True
+        self._connection_start_time = time.monotonic()
         self._listen_task = asyncio.create_task(self._start_listening())
 
         logger.info("Deepgram connection started")
@@ -80,6 +83,18 @@ class DeepgramSTTClient(BaseSTTClient):
             msg_type = getattr(message, 'type', None)
             # logger.info(f"Received message type: {msg_type}")
 
+            if msg_type == 'SpeechStarted':
+                logger.debug("Deepgram VAD: speech started")
+                try:
+                    self._transcript_queue.put_nowait(TranscriptResult(
+                        text="",
+                        is_final=False,
+                        speech_started=True,
+                    ))
+                except asyncio.QueueFull:
+                    logger.warning("Transcript queue full, dropping speech_started event")
+                return
+
             if msg_type == 'Results':
                 # Process transcription result
                 channel = message.channel
@@ -92,7 +107,7 @@ class DeepgramSTTClient(BaseSTTClient):
                         speech_final = getattr(message, 'speech_final', False)
                         confidence = getattr(alt, 'confidence', None)
 
-                        logger.info(f"Transcript: '{transcript}' (final={is_final}, speech_final={speech_final})")
+                        logger.debug(f"Transcript: '{transcript}' (final={is_final}, speech_final={speech_final})")
 
                         # Put result in queue (sync operation from callback)
                         try:
@@ -121,21 +136,26 @@ class DeepgramSTTClient(BaseSTTClient):
 
     @property
     def estimated_cost(self) -> float:
-        """Estimate STT cost based on audio bytes sent.
+        """Return the incremental STT cost since the last call.
 
-        WebM/Opus from browser is typically ~6KB/s at default settings.
-        We estimate duration and multiply by per-minute rate.
+        Deepgram charges for the entire duration the WebSocket connection
+        is open, regardless of whether audio is being sent.  We track
+        wall-clock connection time and return only the *delta* since the
+        last report so that per-turn add_cost() calls don't double-count.
         """
-        # ~6000 bytes/sec for webm/opus at typical browser bitrate
-        estimated_seconds = self._total_audio_bytes / 6000.0
-        estimated_minutes = estimated_seconds / 60.0
-        return estimated_minutes * get_settings().stt_cost_per_minute
+        if self._connection_start_time is None:
+            return 0.0
+        elapsed_seconds = time.monotonic() - self._connection_start_time
+        elapsed_minutes = elapsed_seconds / 60.0
+        total_cost = elapsed_minutes * get_settings().stt_cost_per_minute
+        delta = total_cost - self._last_reported_cost
+        self._last_reported_cost = total_cost
+        return delta
 
     async def send_audio(self, audio_chunk: bytes) -> None:
         """Send an audio chunk to Deepgram."""
         if self.connection and self._is_running:
             logger.debug(f"Sending audio chunk: {len(audio_chunk)} bytes")
-            self._total_audio_bytes += len(audio_chunk)
             await self.connection.send_media(audio_chunk)
         else:
             logger.warning(f"Cannot send audio: connection={self.connection is not None}, running={self._is_running}")
