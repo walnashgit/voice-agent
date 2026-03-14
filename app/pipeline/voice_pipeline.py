@@ -425,11 +425,6 @@ class VoicePipeline:
                         )
                         audio_header_sent = True
 
-                    # Send partial text to UI when audio for this chunk starts
-                    await self._send_json(
-                        PartialAssistantMessage(text=display_text)
-                    )
-
                     # Stream this chunk's audio to client
                     if trace:
                         trace.mark_tts_request()
@@ -438,6 +433,10 @@ class VoicePipeline:
                         if chunk_count == 0 and trace:
                             trace.mark_tts_first_audio()
                             trace.mark_bot_audio_play()
+                                            # Send partial text to UI when audio for this chunk starts
+                        await self._send_json(
+                            PartialAssistantMessage(text=display_text)
+                        )
                         await self._send_bytes(audio_chunk)
                         chunk_count += 1
                     tts_started = True
