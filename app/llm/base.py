@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, AsyncIterator, Optional
 
 
 @dataclass
@@ -18,6 +18,18 @@ class LLMResponse:
     input_tokens: int = 0
     output_tokens: int = 0
     cost: float = 0.0  # Estimated cost in USD for this request
+
+
+@dataclass
+class LLMStreamChunk:
+    """A single chunk from a streaming LLM response."""
+    text: str = ""
+    tool_call: Optional[ToolCall] = None
+    is_final: bool = False
+    # Only populated on the final chunk
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost: float = 0.0
 
 
 # Tool definitions for the LLM
@@ -58,6 +70,35 @@ class BaseLLMClient(ABC):
             LLMResponse with text, optional tool call, and token counts
         """
         pass
+
+    async def generate_response_stream(
+        self,
+        user_message: str,
+        conversation_history: list[dict[str, str]] | None = None,
+        system_prompt: str | None = None,
+    ) -> AsyncIterator[LLMStreamChunk]:
+        """Stream response chunks from the LLM.
+
+        Default implementation wraps generate_response() for clients that
+        don't support native streaming (e.g. Ollama). Streaming-capable
+        clients (e.g. Gemini) should override this.
+
+        Yields:
+            LLMStreamChunk with incremental text and metadata
+        """
+        response = await self.generate_response(
+            user_message=user_message,
+            conversation_history=conversation_history,
+            system_prompt=system_prompt,
+        )
+        yield LLMStreamChunk(
+            text=response.text,
+            tool_call=response.tool_call,
+            is_final=True,
+            input_tokens=response.input_tokens,
+            output_tokens=response.output_tokens,
+            cost=response.cost,
+        )
 
     @abstractmethod
     async def close(self) -> None:

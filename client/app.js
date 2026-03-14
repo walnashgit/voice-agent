@@ -18,6 +18,7 @@ const audioStatus = document.getElementById('audioStatus');
 
 // Transcript state
 let currentPartialSpan = null;
+let currentAssistantSpan = null;  // For streaming assistant text
 
 // Audio streaming state
 let mediaSource = null;
@@ -107,20 +108,42 @@ function appendErrorMessage(stage, message) {
     transcriptContent.scrollTop = transcriptContent.scrollHeight;
 }
 
+function updatePartialAssistantMessage(text) {
+    // Create the assistant span on first chunk
+    if (!currentAssistantSpan) {
+        const br = document.createElement('br');
+        transcriptContent.appendChild(br);
+
+        currentAssistantSpan = document.createElement('span');
+        currentAssistantSpan.className = 'assistant';
+        transcriptContent.appendChild(currentAssistantSpan);
+    }
+
+    // Replace with full accumulated text so far
+    currentAssistantSpan.textContent = '🤖 ' + text;
+
+    // Auto-scroll to bottom
+    transcriptContent.scrollTop = transcriptContent.scrollHeight;
+}
+
 function appendAssistantMessage(text) {
-    // Add a line break before assistant response
+    if (currentAssistantSpan) {
+        // Finalize the streaming span
+        currentAssistantSpan.textContent = '🤖 ' + text;
+        currentAssistantSpan = null;
+    } else {
+        // Fallback: no partial messages were sent (e.g. non-streaming LLM)
+        const br = document.createElement('br');
+        transcriptContent.appendChild(br);
+
+        const span = document.createElement('span');
+        span.className = 'assistant';
+        span.textContent = '🤖 ' + text;
+        transcriptContent.appendChild(span);
+    }
+
     const br = document.createElement('br');
     transcriptContent.appendChild(br);
-
-    // Add assistant message with different styling
-    const span = document.createElement('span');
-    span.className = 'assistant';
-    span.textContent = '🤖 ' + text;
-    transcriptContent.appendChild(span);
-
-    // Add another line break after
-    const br2 = document.createElement('br');
-    transcriptContent.appendChild(br2);
 
     // Auto-scroll to bottom
     transcriptContent.scrollTop = transcriptContent.scrollHeight;
@@ -191,6 +214,9 @@ function handleMessage(message) {
             break;
         case 'final_transcript':
             appendFinalTranscript(message.text);
+            break;
+        case 'partial_assistant_message':
+            updatePartialAssistantMessage(message.text);
             break;
         case 'assistant_message':
             appendAssistantMessage(message.text);

@@ -2,6 +2,10 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from app.logging import get_logger
+
+logger = get_logger("trace")
+
 
 def _now() -> float:
     """High-resolution monotonic timestamp."""
@@ -54,10 +58,12 @@ class TurnTrace:
 
     def mark_stt_stream_start(self, ts: Optional[float] = None) -> None:
         if self.stt_stream_start_ts is None:
+            logger.info(f"STT stream start timestamp: {ts}")
             self.stt_stream_start_ts = ts or _now()
 
     def mark_stt_first_token(self, ts: Optional[float] = None) -> None:
         if self.stt_first_token_ts is None:
+            logger.info(f"STT first token timestamp: {ts}")
             self.stt_first_token_ts = ts or _now()
 
     def mark_stt_final(self, ts: Optional[float] = None) -> None:

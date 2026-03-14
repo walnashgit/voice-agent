@@ -4,6 +4,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Optional, Callable, Awaitable
+# import numpy as np
 
 from fastapi import WebSocket
 
@@ -21,6 +22,7 @@ from app.pipeline.turn_trace import TurnTrace
 from app.schemas import (
     PartialTranscriptMessage,
     FinalTranscriptMessage,
+    PartialAssistantMessage,
     AssistantMessage,
     PlayAudioMessage,
     AudioStartMessage,
@@ -225,6 +227,13 @@ class VoicePipeline:
             if self._audio_start_ts is None:
                 self._audio_start_ts = time.monotonic()
             await self._stt_client.send_audio(audio_chunk)
+    
+    # def is_speech(audio_chunk):
+
+    #     audio = np.frombuffer(audio_chunk, dtype=np.int16)
+    #     energy = np.sqrt(np.mean(audio**2))
+
+    #     return energy > SPEECH_THRESHOLD
 
     # -- Internal: transcript listener --
 
@@ -282,8 +291,47 @@ class VoicePipeline:
 
     # -- Internal: turn processing (LLM → Tools → TTS) --
 
+    # -- Sentence boundary detection for streaming LLM → TTS --
+
+    # Flush buffer to TTS at punctuation or after this many chars at a word boundary
+    _MIN_TTS_BUFFER = 30
+    _FLUSH_PUNCTUATION = frozenset(".!?,;:\n")
+
+    def _try_flush_buffer(self, buffer: str) -> tuple[str, str]:
+        """Try to extract a chunk from buffer that's ready for TTS.
+
+        Returns (text_to_send, remaining_buffer).
+        Flushes at any punctuation boundary (including commas) or after
+        _MIN_TTS_BUFFER chars at a word boundary — whichever comes first.
+        """
+        # Check for punctuation boundary (at least 10 chars to avoid tiny fragments)
+        for i, ch in enumerate(buffer):
+            if ch in self._FLUSH_PUNCTUATION and i >= 10:
+                end = i + 1
+                # Skip trailing whitespace
+                while end < len(buffer) and buffer[end] == " ":
+                    end += 1
+                text = buffer[:end].strip()
+                if text:
+                    return text, buffer[end:]
+
+        # If buffer is long enough, flush at word boundary
+        if len(buffer) >= self._MIN_TTS_BUFFER:
+            last_space = buffer.rfind(" ")
+            if last_space > 10:
+                text = buffer[:last_space].strip()
+                if text:
+                    return text, buffer[last_space + 1:]
+
+        return "", buffer
+
     async def _on_turn_complete(self, utterance: str) -> None:
-        """Called when a complete user turn is detected. Runs LLM → Tools → TTS."""
+        """Called when a complete user turn is detected. Streams LLM → TTS.
+
+        Uses a producer-consumer pattern: the LLM producer fills an asyncio
+        queue with text chunks while the TTS consumer drains it concurrently,
+        so LLM token generation is never blocked by TTS streaming.
+        """
         sid = self._session.session_id
         trace = self._trace  # Capture current trace
         self._trace = None  # Allow next turn to start fresh
@@ -301,39 +349,148 @@ class VoicePipeline:
             # LLM request
             if trace:
                 trace.mark_llm_request()
-            logger.info(f"[{sid}] Sending to LLM: {utterance}")
+            logger.info(f"[{sid}] Sending to LLM (streaming): {utterance}")
 
-            response = await self._llm_client.generate_response(
-                user_message=utterance,
-                conversation_history=self._session.conversation_history[:-1],
-            )
+            # Shared state between producer and consumer
+            # Queue carries (flush_text, display_text) tuples; None = sentinel
+            tts_queue: asyncio.Queue[tuple[str, str] | None] = asyncio.Queue()
+            full_text = ""
+            tool_call = None
+            llm_cost = 0.0
+            input_tokens = 0
+            output_tokens = 0
 
-            # LLM response complete (non-streaming LLM: first_token ≈ last_token)
-            if trace:
-                trace.mark_llm_first_token()
-                trace.mark_llm_last_token()
-                self._log_stage(trace, "LLM", trace.llm_metrics())
+            # -- LLM producer: reads stream, buffers, enqueues TTS chunks --
+
+            async def llm_producer() -> None:
+                nonlocal full_text, tool_call, llm_cost, input_tokens, output_tokens
+                tts_buffer = ""
+
+                async for chunk in self._llm_client.generate_response_stream(
+                    user_message=utterance,
+                    conversation_history=self._session.conversation_history[:-1],
+                ):
+                    # Track first token timing
+                    if chunk.text and trace:
+                        trace.mark_llm_first_token()
+
+                    # Accumulate text
+                    if chunk.text:
+                        full_text += chunk.text
+                        tts_buffer += chunk.text
+
+                        if self._tts_client:
+                            flush_text, tts_buffer = self._try_flush_buffer(tts_buffer)
+                            if flush_text:
+                                # display_text = everything generated so far minus unflushed buffer
+                                display_text = full_text[:len(full_text) - len(tts_buffer)]
+                                await tts_queue.put((flush_text, display_text))
+                        else:
+                            # No TTS — show text immediately
+                            await self._send_json(PartialAssistantMessage(text=full_text))
+
+                    # Capture tool call
+                    if chunk.tool_call:
+                        tool_call = chunk.tool_call
+
+                    # Final chunk carries metadata
+                    if chunk.is_final:
+                        input_tokens = chunk.input_tokens
+                        output_tokens = chunk.output_tokens
+                        llm_cost = chunk.cost
+
+                # Mark LLM complete
+                if trace:
+                    trace.mark_llm_last_token()
+                    self._log_stage(trace, "LLM", trace.llm_metrics())
+
+                # Flush remaining buffer
+                remaining = tts_buffer.strip()
+                if remaining and self._tts_client:
+                    await tts_queue.put((remaining, full_text))
+
+                # Signal consumer that production is done
+                await tts_queue.put(None)
+
+            # -- TTS consumer: dequeues text chunks, streams audio to client --
+
+            async def tts_consumer() -> None:
+                audio_header_sent = False
+                tts_started = False
+
+                while True:
+                    item = await tts_queue.get()
+                    if item is None:
+                        break  # Producer is done
+
+                    flush_text, display_text = item
+
+                    if not audio_header_sent:
+                        if trace:
+                            trace.mark_tts_request()
+                        await self._send_json(
+                            AudioStartMessage(
+                                format=self._tts_client.audio_format,
+                                sample_rate=self._tts_client.sample_rate,
+                            )
+                        )
+                        audio_header_sent = True
+
+                    # Send partial text to UI when audio for this chunk starts
+                    await self._send_json(
+                        PartialAssistantMessage(text=display_text)
+                    )
+
+                    # Stream this chunk's audio to client
+                    chunk_count = 0
+                    async for audio_chunk in self._tts_client.stream(flush_text):
+                        if chunk_count == 0 and trace:
+                            trace.mark_tts_first_audio()
+                            trace.mark_bot_audio_play()
+                        await self._send_bytes(audio_chunk)
+                        chunk_count += 1
+                    tts_started = True
+
+                # Close audio stream
+                if audio_header_sent:
+                    if trace and tts_started:
+                        trace.mark_tts_last_audio()
+                        self._log_stage(trace, "TTS", trace.tts_metrics())
+                    await self._send_json(AudioEndMessage())
+
+                return tts_started
+
+            # -- Run producer and consumer concurrently --
+
+            if self._tts_client:
+                producer_task = asyncio.create_task(llm_producer())
+                consumer_result = asyncio.create_task(tts_consumer())
+
+                # Wait for both to complete; propagate errors
+                await producer_task
+                tts_started = await consumer_result
+            else:
+                # No TTS — just run the producer (text shown inline)
+                await llm_producer()
+                # Drain the sentinel
+                await tts_queue.get()
+                tts_started = False
 
             # Execute tool call if present
-            if response.tool_call and self._tool_router:
-                logger.info(f"[{sid}] Tool call: {response.tool_call.name}")
-                result = await self._tool_router.execute(response.tool_call)
+            if tool_call and self._tool_router:
+                logger.info(f"[{sid}] Tool call: {tool_call.name}")
+                result = await self._tool_router.execute(tool_call)
                 logger.info(f"[{sid}] Tool result: {result.success} - {result.message}")
 
-            # Send assistant text + TTS audio
-            tts_cost = 0.0
-            if response.text:
-                self._session.add_message("assistant", response.text)
-                await self._send_json(AssistantMessage(text=response.text))
-                logger.info(f"[{sid}] Assistant: {response.text}")
-
-                await self._stream_tts(response.text, trace)
-                if self._tts_client:
-                    tts_cost = self._tts_client.last_cost
+            # Send final assistant text to client
+            if full_text:
+                self._session.add_message("assistant", full_text)
+                await self._send_json(AssistantMessage(text=full_text))
+                logger.info(f"[{sid}] Assistant: {full_text}")
 
             # Record costs for this turn
+            tts_cost = self._tts_client.last_cost if self._tts_client and tts_started else 0.0
             stt_cost = self._stt_client.estimated_cost if self._stt_client else 0.0
-            llm_cost = response.cost
             metrics_collector.add_cost(stt=stt_cost, llm=llm_cost, tts=tts_cost)
             logger.info(f"[{sid}] Turn cost: stt=${stt_cost:.6f} llm=${llm_cost:.6f} tts=${tts_cost:.6f}")
 
@@ -342,55 +499,12 @@ class VoicePipeline:
                 self._emit_trace(trace)
 
         except Exception as e:
-            logger.error(f"[{sid}] LLM error: {e}")
+            logger.error(f"[{sid}] LLM/TTS streaming error: {e}")
             self._trace = None
             await self._send_json(ErrorMessage(
                 stage="llm",
                 message="Failed to get a response. Please try again.",
             ))
-
-    async def _stream_tts(self, text: str, trace: Optional[TurnTrace] = None) -> None:
-        """Stream TTS audio to the client."""
-        if not self._tts_client:
-            return
-
-        sid = self._session.session_id
-        try:
-            # Mark TTS request
-            if trace:
-                trace.mark_tts_request()
-
-            logger.info(f"[{sid}] Starting TTS for: {text[:50]}...")
-            await self._send_json(
-                AudioStartMessage(
-                    format=self._tts_client.audio_format,
-                    sample_rate=self._tts_client.sample_rate,
-                )
-            )
-            chunk_count = 0
-            async for audio_chunk in self._tts_client.stream(text):
-                if chunk_count == 0 and trace:
-                    # First audio chunk received from TTS
-                    trace.mark_tts_first_audio()
-                    # Audio is sent to client immediately = playback begins
-                    trace.mark_bot_audio_play()
-                await self._send_bytes(audio_chunk)
-                chunk_count += 1
-
-            # Mark last audio chunk
-            if trace and chunk_count > 0:
-                trace.mark_tts_last_audio()
-                self._log_stage(trace, "TTS", trace.tts_metrics())
-
-            await self._send_json(AudioEndMessage())
-            logger.info(f"[{sid}] TTS complete: {chunk_count} chunks sent")
-        except Exception as e:
-            logger.error(f"[{sid}] TTS error: {e}")
-            await self._send_json(ErrorMessage(
-                stage="tts",
-                message="Audio synthesis failed. Response text is shown above.",
-            ))
-            await self._send_json(AudioEndMessage())
 
     async def _handle_play_audio(self, track: str) -> None:
         """Callback for the play_audio tool."""

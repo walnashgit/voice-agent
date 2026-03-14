@@ -17,6 +17,7 @@ class ClientMessageType(str, Enum):
 class ServerMessageType(str, Enum):
     PARTIAL_TRANSCRIPT = "partial_transcript"
     FINAL_TRANSCRIPT = "final_transcript"
+    PARTIAL_ASSISTANT_MESSAGE = "partial_assistant_message"
     ASSISTANT_MESSAGE = "assistant_message"
     PLAY_AUDIO = "play_audio"
     AUDIO_START = "audio_start"
@@ -42,6 +43,11 @@ class PartialTranscriptMessage(BaseModel):
 
 class FinalTranscriptMessage(BaseModel):
     type: ServerMessageType = ServerMessageType.FINAL_TRANSCRIPT
+    text: str
+
+
+class PartialAssistantMessage(BaseModel):
+    type: ServerMessageType = ServerMessageType.PARTIAL_ASSISTANT_MESSAGE
     text: str
 
 
