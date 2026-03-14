@@ -5,7 +5,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from app.logging import get_logger
 from app.session.session_manager import session_manager
-from app.schemas import ClientMessageType, ErrorMessage
+from app.schemas import ClientMessageType, ErrorMessage, SessionReadyMessage
 from app.pipeline.voice_pipeline import VoicePipeline
 
 logger = get_logger("websocket")
@@ -46,6 +46,7 @@ async def handle_websocket(websocket: WebSocket) -> None:
                         pipeline = VoicePipeline(session=session, websocket=websocket)
                         await pipeline.start()
                         logger.info(f"[{session.session_id}] Session started via pipeline")
+                        await websocket.send_text(SessionReadyMessage().model_dump_json())
                     except Exception as e:
                         logger.error(f"[{session.session_id}] Failed to start pipeline: {e}")
                         msg = ErrorMessage(stage="pipeline", message=str(e))

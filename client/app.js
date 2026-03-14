@@ -48,19 +48,28 @@ function unlockAudio() {
     console.log('Audio unlocked');
 }
 
-function updateStatus(status, isConnected = false, isRec = false) {
+function updateStatus(status, isConnected = false, isRec = false, isConnecting = false) {
     statusText.textContent = status;
-    statusDot.classList.toggle('connected', isConnected && !isRec);
+    statusDot.classList.toggle('connected', isConnected && !isRec && !isConnecting);
+    statusDot.classList.toggle('connecting', isConnecting);
     statusDot.classList.toggle('recording', isRec);
 }
 
+let isConnecting = false;
+
 function updateConnectButton() {
-    if (isSessionActive) {
-        connectBtn.textContent = 'Disconnect';
+    connectBtn.classList.remove('active', 'connecting');
+    if (isConnecting) {
+        connectBtn.textContent = 'Starting...';
+        connectBtn.classList.add('connecting');
+        connectBtn.disabled = true;
+    } else if (isSessionActive) {
+        connectBtn.textContent = 'Stop';
         connectBtn.classList.add('active');
+        connectBtn.disabled = false;
     } else {
-        connectBtn.textContent = 'Connect';
-        connectBtn.classList.remove('active');
+        connectBtn.textContent = 'Start';
+        connectBtn.disabled = !websocket || websocket.readyState !== WebSocket.OPEN;
     }
 }
 
@@ -209,6 +218,15 @@ function connectWebSocket() {
 
 function handleMessage(message) {
     switch (message.type) {
+        case 'session_ready':
+            isConnecting = false;
+            isSessionActive = true;
+            updateStatus('Listening', true, true);
+            updateConnectButton();
+            updateMuteButton();
+            muteBtn.disabled = false;
+            audioStatus.textContent = 'Listening...';
+            break;
         case 'partial_transcript':
             updatePartialTranscript(message.text);
             break;
@@ -416,6 +434,11 @@ async function startSession() {
     // Unlock audio during user gesture (required for autoplay)
     unlockAudio();
 
+    // Show connecting state immediately
+    isConnecting = true;
+    updateStatus('Connecting...', false, false, true);
+    updateConnectButton();
+
     try {
         audioStream = await navigator.mediaDevices.getUserMedia({
             audio: {
@@ -437,9 +460,8 @@ async function startSession() {
             }
         };
 
-        // Send audio chunks every 100ms
+        // Start recording immediately so audio flows to keep Deepgram alive
         mediaRecorder.start(100);
-        isSessionActive = true;
         isMuted = false;
 
         // Reset audio state
@@ -452,14 +474,9 @@ async function startSession() {
             URL.revokeObjectURL(audioPlayer.src);
         }
         audioPlayer.src = '';
-        audioStatus.textContent = 'Listening...';
+        audioStatus.textContent = 'Initializing...';
 
-        updateStatus('Listening', true, true);
-        updateConnectButton();
-        updateMuteButton();
-        muteBtn.disabled = false;
-
-        // Send start_session message
+        // Send start_session message — session becomes active when server responds with session_ready
         websocket.send(JSON.stringify({
             type: 'start_session',
             session_id: crypto.randomUUID()
@@ -467,6 +484,9 @@ async function startSession() {
 
     } catch (error) {
         console.error('Error starting session:', error);
+        isConnecting = false;
+        updateStatus('Connected', true);
+        updateConnectButton();
         alert('Could not access microphone. Please allow microphone access.');
     }
 }
@@ -487,6 +507,7 @@ function cleanupSession() {
     }
 
     isSessionActive = false;
+    isConnecting = false;
     isMuted = false;
     muteBtn.disabled = true;
     updateConnectButton();

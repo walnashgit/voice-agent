@@ -53,6 +53,11 @@
             background: #4ecca3;
         }
 
+        .status-dot.connecting {
+            background: #f0a500;
+            animation: pulse 1s infinite;
+        }
+
         .status-dot.recording {
             background: #ff6b6b;
             animation: pulse 1s infinite;
@@ -94,6 +99,12 @@
 
         #connectBtn:hover:not(:disabled) {
             background: #3db892;
+        }
+
+        #connectBtn.connecting {
+            background: #f0a500;
+            color: #1a1a2e;
+            cursor: wait;
         }
 
         #connectBtn.active {
@@ -230,7 +241,7 @@
         </div>
 
         <div class="controls">
-            <button id="connectBtn" disabled>Connect</button>
+            <button id="connectBtn" disabled>Start</button>
             <button class="mic-btn" id="muteBtn" disabled title="Mute/Unmute microphone">🎙️</button>
         </div>
 

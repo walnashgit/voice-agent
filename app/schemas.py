@@ -15,6 +15,7 @@ class ClientMessageType(str, Enum):
 
 
 class ServerMessageType(str, Enum):
+    SESSION_READY = "session_ready"
     PARTIAL_TRANSCRIPT = "partial_transcript"
     FINAL_TRANSCRIPT = "final_transcript"
     PARTIAL_ASSISTANT_MESSAGE = "partial_assistant_message"
@@ -36,6 +37,10 @@ class EndSessionMessage(BaseModel):
 
 
 # Server -> Client Messages
+class SessionReadyMessage(BaseModel):
+    type: ServerMessageType = ServerMessageType.SESSION_READY
+
+
 class PartialTranscriptMessage(BaseModel):
     type: ServerMessageType = ServerMessageType.PARTIAL_TRANSCRIPT
     text: str
