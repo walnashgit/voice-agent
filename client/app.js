@@ -28,6 +28,7 @@ let isSourceBufferUpdating = false;
 let streamingStarted = false;
 let audioUnlocked = false;  // Track if audio has been unlocked by user gesture
 let pendingChunkConversions = 0;  // Track in-flight blob→ArrayBuffer conversions
+let currentAudioFormat = 'mp3';  // Track current audio format (mp3, wav, etc.)
 
 // Unlock audio on user interaction (required for autoplay)
 function unlockAudio() {
@@ -245,6 +246,7 @@ function handleMessage(message) {
             break;
         case 'play_audio':
             audioStatus.textContent = `Playing: ${message.track}`;
+            appendAssistantMessage(`🎵 Playing: ${message.track}`);
             break;
         case 'audio_start':
             handleAudioStart(message);
@@ -268,11 +270,22 @@ function handleAudioStart(message) {
     isSourceBufferUpdating = false;
     streamingStarted = false;
     pendingChunkConversions = 0;
+    currentAudioFormat = message.format || 'mp3';
 
-    // Stop any current playback and ensure unmuted
+    // Stop any current playback (including looping play_audio) and ensure unmuted
     audioPlayer.pause();
     audioPlayer.currentTime = 0;
+    audioPlayer.loop = false;
     audioPlayer.muted = false;
+
+    // WAV format: use fallback (accumulate and play), MediaSource doesn't support WAV
+    if (currentAudioFormat === 'wav') {
+        console.log('WAV format detected, using fallback playback');
+        mediaSource = null;
+        sourceBuffer = null;
+        audioStatus.textContent = 'Receiving audio...';
+        return;
+    }
 
     // Check if MediaSource is supported and can handle MP3
     const mseSupported = window.MediaSource && MediaSource.isTypeSupported('audio/mpeg');
@@ -387,15 +400,28 @@ async function handleAudioEnd() {
         }
 
         // Combine all chunks into a single blob
-        const audioBlob = new Blob(audioQueue, { type: 'audio/mpeg' });
+        const mimeType = currentAudioFormat === 'wav' ? 'audio/wav' : 'audio/mpeg';
+        const audioBlob = new Blob(audioQueue, { type: mimeType });
         audioQueue = [];
 
         const audioUrl = URL.createObjectURL(audioBlob);
         audioPlayer.src = audioUrl;
+        audioPlayer.loop = (currentAudioFormat === 'wav');
 
         try {
             await audioPlayer.play();
             audioStatus.textContent = 'Playing...';
+
+            // For WAV (play_audio tool), stop after 3 seconds
+            if (currentAudioFormat === 'wav') {
+                setTimeout(() => {
+                    audioPlayer.pause();
+                    audioPlayer.currentTime = 0;
+                    audioPlayer.loop = false;
+                    audioStatus.textContent = 'Playback complete';
+                    URL.revokeObjectURL(audioUrl);
+                }, 3000);
+            }
         } catch (e) {
             console.error('Fallback playback failed:', e);
             audioStatus.textContent = 'Playback error';

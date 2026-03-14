@@ -472,6 +472,8 @@ class VoicePipeline:
                 logger.info(f"[{sid}] Tool call: {tool_call.name}")
                 result = await self._tool_router.execute(tool_call)
                 logger.info(f"[{sid}] Tool result: {result.success} - {result.message}")
+                # Record tool execution so LLM knows it was already handled
+                self._session.add_message("assistant", f"[Tool: {tool_call.name}] {result.message}")
 
             # Send final assistant text to client
             if full_text:
@@ -498,5 +500,22 @@ class VoicePipeline:
             ))
 
     async def _handle_play_audio(self, track: str) -> None:
-        """Callback for the play_audio tool."""
+        """Callback for the play_audio tool. Streams the WAV file to the client."""
+        import pathlib
+
+        audio_path = pathlib.Path(__file__).parent.parent / "assets" / "soothing_jazz_thinking_2s.wav"
+
         await self._send_json(PlayAudioMessage(track=track))
+
+        if not audio_path.exists():
+            logger.error(f"Audio file not found: {audio_path}")
+            return
+
+        await self._send_json(AudioStartMessage(format="wav", sample_rate=44100))
+
+        chunk_size = 4096
+        with open(audio_path, "rb") as f:
+            while chunk := f.read(chunk_size):
+                await self._send_bytes(chunk)
+
+        await self._send_json(AudioEndMessage())
