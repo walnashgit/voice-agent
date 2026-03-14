@@ -249,7 +249,7 @@ class VoicePipeline:
                         # user_speech_start from Deepgram's SpeechStarted event
                         self._trace.mark_user_speech_start(self._audio_start_ts)
                         self._trace.mark_stt_stream_start(self._audio_start_ts)
-                        self._trace.mark_user_perceived_speech_start(result.received_ts - 0.5) # 0.5 seconds delay to account for VAD detection latency
+
 
                     # First partial/final transcript token — use STT callback timestamp
                     self._trace.mark_stt_first_token(result.received_ts)
@@ -485,6 +485,7 @@ class VoicePipeline:
             tts_cost = self._tts_client.turn_cost if self._tts_client and tts_started else 0.0
             stt_cost = self._stt_client.estimated_cost if self._stt_client else 0.0
             metrics_collector.add_cost(stt=stt_cost, llm=llm_cost, tts=tts_cost)
+            self._session.add_turn_cost(stt=stt_cost, llm=llm_cost, tts=tts_cost)
             logger.info(f"[{sid}] Turn cost: stt=${stt_cost:.6f} llm=${llm_cost:.6f} tts=${tts_cost:.6f}")
 
             # Emit trace

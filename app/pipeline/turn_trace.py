@@ -25,8 +25,6 @@ class TurnTrace:
     # USER / VAD
     user_speech_start_ts: Optional[float] = None
     user_speech_end_ts: Optional[float] = None
-    user_perceived_speech_start_ts: Optional[float] = None
-
     # STT
     stt_stream_start_ts: Optional[float] = None
     stt_first_token_ts: Optional[float] = None
@@ -53,10 +51,6 @@ class TurnTrace:
     def mark_user_speech_start(self, ts: Optional[float] = None) -> None:
         if self.user_speech_start_ts is None:
             self.user_speech_start_ts = ts or _now()
-
-    def mark_user_perceived_speech_start(self, ts: Optional[float] = None) -> None:
-        if self.user_perceived_speech_start_ts is None:
-            self.user_perceived_speech_start_ts = ts or _now()
 
     def mark_user_speech_end(self, ts: Optional[float] = None) -> None:
         self.user_speech_end_ts = ts or _now()
@@ -121,10 +115,6 @@ class TurnTrace:
         return self._delta_ms(self.stt_first_token_ts, self.stt_stream_start_ts)
 
     @property
-    def stt_perceived_ttfb(self) -> Optional[float]:
-        return self._delta_ms(self.stt_first_token_ts, self.user_perceived_speech_start_ts)
-
-    @property
     def stt_final_latency(self) -> Optional[float]:
         return self._delta_ms(self.stt_final_ts, self.user_speech_end_ts)
 
@@ -177,7 +167,6 @@ class TurnTrace:
             "speech_capture_delay": self.speech_capture_delay,
             "endpointing_latency": self.endpointing_latency,
             "stt_ttfb": self.stt_ttfb,
-            "stt_perceived_ttfb": self.stt_perceived_ttfb,
             "stt_final_latency": self.stt_final_latency,
         }
 
@@ -206,7 +195,6 @@ class TurnTrace:
         """Raw timestamps (monotonic seconds) for the trace."""
         return {
             "user_speech_start_ts": self.user_speech_start_ts,
-            "user_perceived_speech_start_ts": self.user_perceived_speech_start_ts,
             "user_speech_end_ts": self.user_speech_end_ts,
             "stt_stream_start_ts": self.stt_stream_start_ts,
             "stt_first_token_ts": self.stt_first_token_ts,
@@ -229,7 +217,6 @@ class TurnTrace:
             # STT
             "stt_ttfb": self.stt_ttfb,
             "stt_final_latency": self.stt_final_latency,
-            "stt_perceived_ttfb": self.stt_perceived_ttfb,
             # Pipeline orchestration
             "orchestrator_delay": self.orchestrator_delay,
             # LLM

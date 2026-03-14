@@ -86,6 +86,7 @@ class CostBreakdown(BaseModel):
     stt: float
     llm: float
     tts: float
+    total: float
 
 
 class LatencyBreakdown(BaseModel):

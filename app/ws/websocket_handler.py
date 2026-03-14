@@ -57,7 +57,13 @@ async def handle_websocket(websocket: WebSocket) -> None:
                     if pipeline:
                         await pipeline.stop()
                         pipeline = None
-                    logger.info(f"[{session.session_id}] Session ended, turns: {session.turn_count}")
+                    logger.info(
+                        f"[{session.session_id}] Session ended, turns: {session.turn_count}, "
+                        f"conversation cost: stt=${session.total_stt_cost:.6f} "
+                        f"llm=${session.total_llm_cost:.6f} "
+                        f"tts=${session.total_tts_cost:.6f} "
+                        f"total=${session.total_cost:.6f}"
+                    )
 
                 else:
                     logger.warning(f"[{session.session_id}] Unknown message type: {msg_type}")
@@ -77,4 +83,11 @@ async def handle_websocket(websocket: WebSocket) -> None:
             await pipeline.stop()
 
     session_manager.remove_session(session.session_id)
-    logger.info(f"WebSocket disconnected, session: {session.session_id}, active: {session_manager.active_sessions()}")
+    logger.info(
+        f"WebSocket disconnected, session: {session.session_id}, "
+        f"active: {session_manager.active_sessions()}, "
+        f"conversation cost: stt=${session.total_stt_cost:.6f} "
+        f"llm=${session.total_llm_cost:.6f} "
+        f"tts=${session.total_tts_cost:.6f} "
+        f"total=${session.total_cost:.6f}"
+    )
