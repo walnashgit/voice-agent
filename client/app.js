@@ -30,6 +30,12 @@ let audioUnlocked = false;  // Track if audio has been unlocked by user gesture
 let pendingChunkConversions = 0;  // Track in-flight blob→ArrayBuffer conversions
 let currentAudioFormat = 'mp3';  // Track current audio format (mp3, wav, etc.)
 
+// Web Audio API fallback state (for Firefox and browsers without MSE MP3 support)
+let audioContext = null;
+let webAudioNextTime = 0;  // When the next chunk should start playing
+let useWebAudioFallback = false;
+let webAudioChunksPlayed = 0;
+
 // Unlock audio on user interaction (required for autoplay)
 function unlockAudio() {
     if (audioUnlocked) return;
@@ -283,6 +289,7 @@ function handleAudioStart(message) {
         console.log('WAV format detected, using fallback playback');
         mediaSource = null;
         sourceBuffer = null;
+        useWebAudioFallback = false;
         audioStatus.textContent = 'Receiving audio...';
         return;
     }
@@ -292,12 +299,18 @@ function handleAudioStart(message) {
     console.log('MediaSource MP3 support:', mseSupported);
 
     if (!mseSupported) {
-        console.warn('MediaSource does not support audio/mpeg, will use fallback');
+        console.warn('MediaSource does not support audio/mpeg, using Web Audio API fallback');
         mediaSource = null;
         sourceBuffer = null;
-        audioStatus.textContent = 'Receiving audio...';
+        useWebAudioFallback = true;
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        webAudioNextTime = 0;
+        webAudioChunksPlayed = 0;
+        audioStatus.textContent = 'Streaming audio...';
         return;
     }
+
+    useWebAudioFallback = false;
 
     // Create new MediaSource
     mediaSource = new MediaSource();
@@ -345,15 +358,39 @@ async function handleAudioChunk(blob) {
     // Increment BEFORE await so endStream knows chunks are still in-flight
     pendingChunkConversions++;
 
-    // Convert blob to ArrayBuffer and queue it
+    // Convert blob to ArrayBuffer
     const arrayBuffer = await blob.arrayBuffer();
-    audioQueue.push(new Uint8Array(arrayBuffer));
     pendingChunkConversions--;
 
-    console.log(`Audio chunk received: ${arrayBuffer.byteLength} bytes, queued: ${audioQueue.length}, pending: ${pendingChunkConversions}`);
+    console.log(`Audio chunk received: ${arrayBuffer.byteLength} bytes, pending: ${pendingChunkConversions}`);
+
+    // Web Audio API fallback: decode and schedule immediately
+    if (useWebAudioFallback && audioContext) {
+        try {
+            const audioBuffer = await audioContext.decodeAudioData(arrayBuffer.slice(0));
+            const source = audioContext.createBufferSource();
+            source.buffer = audioBuffer;
+            source.connect(audioContext.destination);
+
+            const now = audioContext.currentTime;
+            const startAt = webAudioNextTime > now ? webAudioNextTime : now;
+            source.start(startAt);
+            webAudioNextTime = startAt + audioBuffer.duration;
+            webAudioChunksPlayed++;
+
+            audioStatus.textContent = 'Playing...';
+            console.log(`Web Audio: scheduled chunk at ${startAt.toFixed(3)}, duration ${audioBuffer.duration.toFixed(3)}`);
+        } catch (e) {
+            console.warn('Web Audio decode failed for chunk, queuing for fallback:', e);
+            audioQueue.push(new Uint8Array(arrayBuffer));
+        }
+        return;
+    }
+
+    audioQueue.push(new Uint8Array(arrayBuffer));
     audioStatus.textContent = `Streaming audio... (${audioQueue.length} chunks queued)`;
 
-    // Try to process the queue
+    // Try to process the queue (MSE path)
     processAudioQueue();
 }
 
@@ -389,6 +426,23 @@ function processAudioQueue() {
 
 async function handleAudioEnd() {
     console.log('Audio stream ended, chunks:', audioQueue.length);
+
+    // Web Audio API fallback: chunks already playing, just update status when done
+    if (useWebAudioFallback && audioContext) {
+        const remainingTime = webAudioNextTime - audioContext.currentTime;
+        console.log(`Web Audio: stream ended, ${webAudioChunksPlayed} chunks played, ${remainingTime.toFixed(2)}s remaining`);
+
+        if (remainingTime > 0) {
+            audioStatus.textContent = 'Playing...';
+            setTimeout(() => {
+                audioStatus.textContent = 'Playback complete';
+            }, remainingTime * 1000 + 100);
+        } else {
+            audioStatus.textContent = 'Playback complete';
+        }
+        useWebAudioFallback = false;
+        return;
+    }
 
     // If MediaSource is not available, use fallback (accumulate and play)
     if (!mediaSource || !sourceBuffer) {
